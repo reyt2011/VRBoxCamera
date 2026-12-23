@@ -358,12 +358,13 @@ class MainActivity : AppCompatActivity() {
     private fun toggleWideMode() { showCameraPicker() }
 
     private fun closeDirectCamera2Preview() {
+        val wasDirect = usingDirectCamera2
         try { camera2PreviewSession?.close() } catch (_: Exception) {}
         try { camera2PreviewDevice?.close() } catch (_: Exception) {}
         camera2PreviewSession = null
         camera2PreviewDevice = null
         usingDirectCamera2 = false
-        if (::stereoPreview.isInitialized) stereoPreview.releaseCamera2Surface()
+        if (wasDirect && ::stereoPreview.isInitialized) stereoPreview.releaseCamera2Surface()
     }
 
     private fun startDirectCamera2Preview(id: String) {
