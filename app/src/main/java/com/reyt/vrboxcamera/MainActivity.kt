@@ -317,31 +317,35 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
         return try {
             val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val rearIds = manager.cameraIdList.filter { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            }
             val candidates = mutableListOf<WideCameraTarget>()
-            for (logicalId in manager.cameraIdList) {
-                val logical = manager.getCameraCharacteristics(logicalId)
-                if (logical.get(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_BACK) continue
-                val mainFocal = logical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.maxOrNull()
-                val physicalIds = logical.physicalCameraIds
-                if (physicalIds.isNotEmpty()) {
-                    for (physicalId in physicalIds) {
-                        val physical = manager.getCameraCharacteristics(physicalId)
-                        val focal = physical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: continue
-                        if (mainFocal != null && focal < mainFocal * 0.8f) {
-                            candidates.add(WideCameraTarget(logicalId, physicalId, focal))
-                        }
-                    }
-                } else {
-                    val focal = logical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: continue
-                    if (mainFocal != null && focal < mainFocal * 0.8f) {
-                        candidates.add(WideCameraTarget(logicalId, null, focal))
+            val allFocals = mutableListOf<Float>()
+            for (id in rearIds) {
+                val characteristics = manager.getCameraCharacteristics(id)
+                characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.let { allFocals.addAll(it.toList()) }
+                for (physicalId in characteristics.physicalCameraIds) {
+                    val physical = manager.getCameraCharacteristics(physicalId)
+                    physical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()?.let {
+                        candidates.add(WideCameraTarget(id, physicalId, it))
+                        allFocals.add(it)
                     }
                 }
+            }
+            val mainFocal = allFocals.maxOrNull() ?: return null
+            // Also support phones that expose the ultra-wide lens as a separate Camera2 camera ID.
+            for (id in rearIds) {
+                val characteristics = manager.getCameraCharacteristics(id)
+                if (characteristics.physicalCameraIds.isNotEmpty()) continue
+                val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: continue
+                if (focal < mainFocal * 0.8f) candidates.add(WideCameraTarget(id, null, focal))
             }
             val availableIds = provider.availableCameraInfos.mapNotNull {
                 try { Camera2CameraInfo.from(it).cameraId } catch (_: Exception) { null }
             }.toSet()
-            candidates.filter { it.logicalCameraId in availableIds }.minByOrNull { it.focalLength }
+            candidates.filter { it.logicalCameraId in availableIds && it.focalLength < mainFocal * 0.8f }
+                .minByOrNull { it.focalLength }
         } catch (_: Exception) { null }
     }
 
