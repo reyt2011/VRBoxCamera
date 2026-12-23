@@ -32,6 +32,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     private var cropHandle = 0
     private var aspectHandle = 0
     private var rotationHandle = 0
+    private var fitHandle = 0
     @Volatile private var rotationDegrees = 0
     private var viewWidth = 1
     private var viewHeight = 1
@@ -72,6 +73,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         cropHandle = GLES20.glGetUniformLocation(program, "uCrop")
         aspectHandle = GLES20.glGetUniformLocation(program, "uAspect")
         rotationHandle = GLES20.glGetUniformLocation(program, "uRotation")
+        fitHandle = GLES20.glGetUniformLocation(program, "uFit")
 
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
@@ -125,7 +127,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             fitX = targetAspect / sourceAspect
             fitY = 1f
         }
-        GLES20.glUniform2f(cropHandle, fitX, fitY)
+        GLES20.glUniform2f(fitHandle, fitX, fitY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         GLES20.glUniform1f(rotationHandle, Math.toRadians(rotationDegrees.toDouble()).toFloat())
 
@@ -209,10 +211,13 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             attribute vec4 aPosition;
             attribute vec2 aTexCoord;
             uniform mat4 uTexMatrix;
+            uniform vec2 uFit;
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
-                gl_Position = aPosition;
+                // Shrink the video quad inside each eye to preserve source proportions.
+                // The eye mask remains fixed, so the unused area is naturally black.
+                gl_Position = vec4(aPosition.xy * uFit, aPosition.zw);
                 vPosition = aPosition.xy;
                 vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
             }
@@ -239,22 +244,14 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
                 if (radius > 0.96) {
                     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                 } else {
-                    // Use the eye-local coordinates to letterbox/pillarbox the image
-                    // without changing its original proportions.
-                    vec2 centered = vPosition;
+                    vec2 centered = vTexCoord - 0.5;
                     float c = cos(uRotation);
                     float s = sin(uRotation);
                     vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
                     // Correct the unintended horizontal mirror while preserving rotation.
                     rotated.x = -rotated.x;
-                    if (abs(rotated.x) > uCrop.x || abs(rotated.y) > uCrop.y) {
-                        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-                    } else {
-                        vec2 samplePoint = rotated / max(uCrop, vec2(0.001));
-                        vec2 uv = samplePoint * 0.5 + 0.5;
-                        // Apply the camera SurfaceTexture transform to normalized UV coordinates.
-                        gl_FragColor = texture2D(sTexture, uv);
-                    }
+                    vec2 uv = rotated + 0.5;
+                    gl_FragColor = texture2D(sTexture, uv);
                 }
             }
         """
