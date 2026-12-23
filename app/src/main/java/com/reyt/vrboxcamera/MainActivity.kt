@@ -62,6 +62,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var countdownLabel: TextView
     private lateinit var countdownSeek: SeekBar
     private lateinit var controlsPanel: LinearLayout
+    private lateinit var controlsScroll: ScrollView
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
@@ -101,11 +102,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi() {
-        // Landscape camera layout: large dual-eye preview on the left, compact controls on the right.
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        // The preview always occupies the complete screen. The menu is an overlay,
+        // so hiding it never changes the preview's measured size or eye center.
+        val root = FrameLayout(this).apply {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setBackgroundColor(0xFF080B12.toInt())
+            clipChildren = false
         }
 
         val previewArea = FrameLayout(this).apply {
@@ -137,9 +139,7 @@ class MainActivity : AppCompatActivity() {
             }
             true
         }
-        root.addView(previewArea, LinearLayout.LayoutParams(0, -1, 1f).apply {
-            marginEnd = dp(8)
-        })
+        root.addView(previewArea, FrameLayout.LayoutParams(-1, -1))
 
         controlsPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -247,14 +247,14 @@ class MainActivity : AppCompatActivity() {
         styleButton(recordButton, 0xFFE54858.toInt(), 0xFFFFFFFF.toInt(), 14)
         controlsPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(52)))
         // Keep the preview fixed; only the controls column scrolls on short screens.
-        val controlsScroll = ScrollView(this).apply {
+        controlsScroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             setBackgroundColor(0x00000000)
             addView(controlsPanel, android.view.ViewGroup.LayoutParams(-1, -2))
         }
-        root.addView(controlsScroll, LinearLayout.LayoutParams(panelWidth, -1))
+        root.addView(controlsScroll, FrameLayout.LayoutParams(panelWidth, -1, Gravity.END))
         setContentView(root)
     }
 
@@ -855,7 +855,7 @@ class MainActivity : AppCompatActivity() {
             when (event) {
                 is VideoRecordEvent.Start -> {
                     recordingActive = true
-                    controlsPanel.visibility = View.GONE
+                    controlsScroll.visibility = View.GONE
                     stopButton.visibility = View.GONE
                     recordButton.isEnabled = true
                     recordButton.text = "● ИДЁТ ЗАПИСЬ"
@@ -865,7 +865,7 @@ class MainActivity : AppCompatActivity() {
                     recording = null
                     recordingActive = false
                     stopButton.visibility = View.GONE
-                    controlsPanel.visibility = View.VISIBLE
+                    controlsScroll.visibility = View.VISIBLE
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
                     if (!event.hasError() && legacyFile != null) {
