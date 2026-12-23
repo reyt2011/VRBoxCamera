@@ -217,7 +217,13 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             varying vec2 vPosition;
             void main() {
                 // Correct clip-space X for each half-screen aspect so both lens masks stay circular.
-                float radius = length(vec2(vPosition.x * uAspect, vPosition.y));
+                vec2 lensPosition = vPosition;
+                if (uAspect >= 1.0) {
+                    lensPosition.x *= uAspect;
+                } else {
+                    lensPosition.y /= max(uAspect, 0.001);
+                }
+                float radius = length(lensPosition);
                 if (radius > 0.96) {
                     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                 } else {
