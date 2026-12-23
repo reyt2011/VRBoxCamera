@@ -64,6 +64,27 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         queueEvent { attachPendingSurface() }
     }
 
+    // Supplies the same OpenGL texture surface directly to Camera2 for hidden vendor IDs.
+    fun camera2Surface(callback: (Surface) -> Unit) {
+        queueEvent {
+            val st = cameraTexture ?: return@queueEvent
+            try {
+                st.setDefaultBufferSize(1280, 720)
+                cameraSurface?.release()
+                val surface = Surface(st)
+                cameraSurface = surface
+                callback(surface)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun releaseCamera2Surface() {
+        queueEvent {
+            try { cameraSurface?.release() } catch (_: Exception) {}
+            cameraSurface = null
+        }
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         program = createProgram(VERTEX_SHADER, FRAGMENT_SHADER)
