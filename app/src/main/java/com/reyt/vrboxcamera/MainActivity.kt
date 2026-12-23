@@ -30,7 +30,6 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.MediaStoreOutputOptions
-import androidx.camera.video.OutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -445,20 +444,23 @@ class MainActivity : AppCompatActivity() {
 
         // Android 10+: write directly into the public Movies/VRBoxCamera gallery folder.
         // Older Android versions use the app folder and are indexed after recording.
-        val options: OutputOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        // Keep the concrete CameraX output type: prepareRecording has overloads
+        // for each output type and does not accept the OutputOptions base class.
+        var pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
                 put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/VRBoxCamera")
             }
-            MediaStoreOutputOptions.Builder(
+            val mediaOptions = MediaStoreOutputOptions.Builder(
                 contentResolver,
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI
             ).setContentValues(values).build()
+            capture.output.prepareRecording(this, mediaOptions)
         } else {
-            FileOutputOptions.Builder(legacyFile!!).build()
+            val fileOptions = FileOutputOptions.Builder(legacyFile!!).build()
+            capture.output.prepareRecording(this, fileOptions)
         }
-        var pending = capture.output.prepareRecording(this, options)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             pending = pending.withAudioEnabled()
         }
