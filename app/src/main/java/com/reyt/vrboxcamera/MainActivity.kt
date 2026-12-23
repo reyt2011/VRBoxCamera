@@ -249,7 +249,7 @@ class MainActivity : AppCompatActivity() {
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             setBackgroundColor(0x00000000)
-            addView(controlsPanel, ScrollView.LayoutParams(-1, -2))
+            addView(controlsPanel, android.view.ViewGroup.LayoutParams(-1, -2))
         }
         root.addView(controlsScroll, LinearLayout.LayoutParams(panelWidth, -1))
         setContentView(root)
