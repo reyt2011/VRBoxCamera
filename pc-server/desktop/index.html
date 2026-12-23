@@ -30,7 +30,7 @@ window.vrbox.onState(s=>{
  $("serverDot").className="dot"+(s.serverReady?" ok":"");
  $("tunnelDot").className="dot"+(s.tunnelUrl?" ok":"");
  $("url").textContent=s.tunnelUrl||"Ожидание адреса Cloudflare…";
- if(s.tunnelUrl){$("qr").src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data="+encodeURIComponent(s.tunnelUrl);$("qr").style.display="block";}
+ if(s.tunnelUrl){window.vrbox.makeQr(s.tunnelUrl).then(src=>{$("qr").src=src;$("qr").style.display="block"});}
 });
 $("copy").onclick=async()=>{const v=$("url").textContent;if(v.startsWith("https://")){await window.vrbox.copy(v);$("copy").textContent="Скопировано ✓";setTimeout(()=>$("copy").textContent="Скопировать адрес",1600)}};
 </script></body></html>
