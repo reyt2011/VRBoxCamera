@@ -445,7 +445,7 @@ class MainActivity : AppCompatActivity() {
             lines += "УСТРОЙСТВО: ${Build.MANUFACTURER} ${Build.MODEL}"
             lines += "Android API: ${Build.VERSION.SDK_INT}"
             lines += "CameraX доступные ID: ${if (cameraXIds.isEmpty()) "нет данных" else cameraXIds.joinToString()}"
-            lines += "Camera2 всего ID: \${manager.cameraIdList.size}"
+            lines += "Camera2 всего ID: ${manager.cameraIdList.size}"
             lines += ""
 
             // Some Xiaomi firmware hides auxiliary camera IDs from cameraIdList.
@@ -462,7 +462,7 @@ class MainActivity : AppCompatActivity() {
                     // Not exposed by this firmware.
                 }
             }
-            lines += "СКРЫТЫЕ CAMERA2 ID (проверка 0..511): \${if (hiddenIds.isEmpty()) "НЕ НАЙДЕНЫ" else hiddenIds.joinToString()}"
+            lines += "СКРЫТЫЕ CAMERA2 ID (проверка 0..511): ${if (hiddenIds.isEmpty()) "НЕ НАЙДЕНЫ" else hiddenIds.joinToString()}"
             for (hiddenId in hiddenIds) {
                 try {
                     val hc = manager.getCameraCharacteristics(hiddenId)
@@ -474,9 +474,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     val hFocal = hc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                     val hAperture = hc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
-                    lines += "  HIDDEN ID $hiddenId: $hfName • фокус=\${hFocal?.joinToString { "%.3f мм".format(Locale.US, it) } ?: "нет данных"} • диафрагма=\${hAperture?.joinToString() ?: "нет данных"}"
+                    lines += "  HIDDEN ID $hiddenId: $hfName • фокус=${hFocal?.joinToString { "%.3f мм".format(Locale.US, it) } ?: "нет данных"} • диафрагма=${hAperture?.joinToString() ?: "нет данных"}"
                 } catch (e: Exception) {
-                    lines += "  HIDDEN ID $hiddenId: ошибка чтения \${e.localizedMessage}"
+                    lines += "  HIDDEN ID $hiddenId: ошибка чтения ${e.localizedMessage}"
                 }
             }
             lines += ""
