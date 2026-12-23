@@ -439,6 +439,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun createMediaRecorder(): MediaRecorder =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(this) else MediaRecorder()
+
     private fun startCamera2Recording() {
         val device = camera2PreviewDevice
         val previewSurface = camera2PreviewSurface
@@ -464,7 +468,7 @@ class MainActivity : AppCompatActivity() {
             camera2OutputDescriptor = descriptor
 
             val audioAllowed = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+            recorder = createMediaRecorder()
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             if (audioAllowed) recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
