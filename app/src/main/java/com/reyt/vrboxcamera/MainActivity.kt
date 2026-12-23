@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Environment
 import android.view.Gravity
+import android.widget.FrameLayout
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
@@ -52,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var qualityButton: Button
     private lateinit var countdownLabel: TextView
     private lateinit var countdownSeek: SeekBar
+    private lateinit var controlsPanel: LinearLayout
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
@@ -84,150 +86,99 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi() {
+        // Landscape camera layout: large dual-eye preview on the left, compact controls on the right.
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(12))
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             setBackgroundColor(0xFF080B12.toInt())
         }
 
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(10), dp(10))
+        val previewArea = FrameLayout(this).apply {
+            background = rounded(0xFF000000.toInt(), 18)
+            clipToOutline = true
+        }
+        stereoPreview = StereoPreviewView(this)
+        previewArea.addView(stereoPreview, FrameLayout.LayoutParams(-1, -1))
+        stopButton = Button(this).apply {
+            text = "■  СТОП"
+            textSize = 14f
+            visibility = View.GONE
+            setOnClickListener { stopRecording() }
+        }
+        styleButton(stopButton, 0xFF3A202A.toInt(), 0xFFFFAAB2.toInt(), 16)
+        previewArea.addView(stopButton, FrameLayout.LayoutParams(dp(132), dp(54), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(18)
+        })
+        var lastPreviewTap = 0L
+        previewArea.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_UP && recordingActive) {
+                val now = System.currentTimeMillis()
+                if (now - lastPreviewTap in 1..450) {
+                    stopButton.visibility = View.VISIBLE
+                    lastPreviewTap = 0L
+                } else {
+                    lastPreviewTap = now
+                }
+            }
+            true
+        }
+        root.addView(previewArea, LinearLayout.LayoutParams(0, -1, 1f).apply {
+            marginEnd = dp(8)
+        })
+
+        controlsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = rounded(0xFF151B28.toInt(), 18)
         }
-        val brand = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val brandTitle = TextView(this).apply {
+        val panelWidth = dp(224)
+
+        val brand = TextView(this).apply {
             text = "VR CAMERA"
             textSize = 17f
             setTextColor(0xFFF3F6FC.toInt())
             setTypeface(null, android.graphics.Typeface.BOLD)
-            letterSpacing = 0.08f
+            gravity = Gravity.CENTER
         }
-        val brandSub = TextView(this).apply {
+        controlsPanel.addView(brand, LinearLayout.LayoutParams(-1, dp(30)))
+        val subtitle = TextView(this).apply {
             text = "STEREO VIDEO"
             textSize = 9f
             setTextColor(0xFF8290A8.toInt())
-            letterSpacing = 0.16f
+            gravity = Gravity.CENTER
         }
-        brand.addView(brandTitle)
-        brand.addView(brandSub)
-        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        controlsPanel.addView(subtitle, LinearLayout.LayoutParams(-1, dp(18)))
 
         cameraButton = Button(this).apply {
-            text = "↻"
-            textSize = 19f
-            contentDescription = "Переключить камеру"
+            text = "↻  СМЕНИТЬ КАМЕРУ"
+            textSize = 11f
             setOnClickListener {
                 frontCamera = !frontCamera
                 startCamera()
-                Toast.makeText(this@MainActivity, if (frontCamera) "Передняя камера" else "Задняя камера", Toast.LENGTH_SHORT).show()
             }
         }
-        styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 42)
-        header.addView(cameraButton, LinearLayout.LayoutParams(dp(46), dp(42)).apply {
-            marginEnd = dp(8)
-        })
+        styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
+        controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
 
         zoomButton = Button(this).apply {
             text = "1.0x"
             textSize = 12f
             setOnClickListener { toggleWideMode() }
         }
-        styleButton(zoomButton, 0xFF253B55.toInt(), 0xFF9ED0FF.toInt(), 42)
-        header.addView(zoomButton, LinearLayout.LayoutParams(dp(66), dp(42)))
-        root.addView(header, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(10)
-        })
+        styleButton(zoomButton, 0xFF253B55.toInt(), 0xFF9ED0FF.toInt(), 12)
+        controlsPanel.addView(zoomButton, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(6) })
 
-        val previewFrame = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            background = rounded(0xFF1B2636.toInt(), 24)
-        }
-        val previewPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            background = rounded(0xFF000000.toInt(), 21)
-            clipToOutline = true
-        }
-        stereoPreview = StereoPreviewView(this)
-        previewPanel.addView(stereoPreview, LinearLayout.LayoutParams(-1, -1))
-        previewPanel.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_UP) {
-                val now = System.currentTimeMillis()
-                if (recordingActive && now - lastTapAt in 1..450) {
-                    stopButton.visibility = View.VISIBLE
-                    status.text = "КОСНИТЕСЬ «СТОП» ДЛЯ ЗАВЕРШЕНИЯ"
-                    lastTapAt = 0L
-                } else {
-                    lastTapAt = now
-                }
-            }
-            true
-        }
-        previewFrame.addView(previewPanel, LinearLayout.LayoutParams(-1, 0, 1f))
-        val previewHint = TextView(this).apply {
-            text = "ЛЕВЫЙ ГЛАЗ                         ПРАВЫЙ ГЛАЗ"
-            textSize = 9f
-            gravity = Gravity.CENTER
-            letterSpacing = 0.12f
-            setTextColor(0xFF687991.toInt())
-            setPadding(0, dp(7), 0, dp(4))
-        }
-        previewFrame.addView(previewHint)
-        root.addView(previewFrame, LinearLayout.LayoutParams(-1, 0, 1f).apply {
-            bottomMargin = dp(10)
-        })
-
-        val settings = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(0xFF151B28.toInt(), 20)
-        }
-        val statusRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val statusDot = TextView(this).apply {
-            text = "●"
-            textSize = 10f
-            setTextColor(0xFF4DD6A0.toInt())
-        }
-        status = TextView(this).apply {
-            text = "КАМЕРА ГОТОВА"
-            textSize = 10f
-            letterSpacing = 0.08f
-            setTextColor(0xFFB5C2D6.toInt())
-            setPadding(dp(7), 0, 0, 0)
-        }
-        statusRow.addView(statusDot)
-        statusRow.addView(status)
-        settings.addView(statusRow)
-
-        val divider = View(this).apply {
-            setBackgroundColor(0xFF283346.toInt())
-        }
-        settings.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(10)
-            bottomMargin = dp(10)
-        })
-
-        val optionsRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val qualityColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
         val qualityCaption = TextView(this).apply {
-            text = "КАЧЕСТВО"
+            text = "КАЧЕСТВО ВИДЕО"
             textSize = 9f
-            letterSpacing = 0.12f
+            letterSpacing = 0.1f
             setTextColor(0xFF8290A8.toInt())
+            gravity = Gravity.CENTER
         }
+        controlsPanel.addView(qualityCaption, LinearLayout.LayoutParams(-1, dp(22)).apply { topMargin = dp(8) })
         qualityButton = Button(this).apply {
-            text = "720p"
+            text = qualityNames[qualityIndex]
             textSize = 13f
             setOnClickListener {
                 qualityIndex = (qualityIndex + 1) % qualities.size
@@ -235,22 +186,17 @@ class MainActivity : AppCompatActivity() {
                 startCamera()
             }
         }
-        styleButton(qualityButton, 0xFF253B55.toInt(), 0xFFB8DCFF.toInt(), 42)
-        qualityColumn.addView(qualityCaption)
-        qualityColumn.addView(qualityButton, LinearLayout.LayoutParams(dp(88), dp(42)).apply {
-            topMargin = dp(5)
-        })
-        optionsRow.addView(qualityColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        styleButton(qualityButton, 0xFF253B55.toInt(), 0xFFB8DCFF.toInt(), 12)
+        controlsPanel.addView(qualityButton, LinearLayout.LayoutParams(-1, dp(38)))
 
-        val countdownColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
         countdownLabel = TextView(this).apply {
-            text = "ТАЙМЕР  •  3 СЕК."
+            text = "ТАЙМЕР • $countdownSeconds СЕК."
             textSize = 9f
-            letterSpacing = 0.08f
+            letterSpacing = 0.06f
             setTextColor(0xFF8290A8.toInt())
+            gravity = Gravity.CENTER
         }
+        controlsPanel.addView(countdownLabel, LinearLayout.LayoutParams(-1, dp(22)).apply { topMargin = dp(6) })
         countdownSeek = SeekBar(this).apply {
             max = 10
             progress = countdownSeconds
@@ -259,40 +205,31 @@ class MainActivity : AppCompatActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     countdownSeconds = progress
-                    countdownLabel.text = "ТАЙМЕР  •  $countdownSeconds СЕК."
+                    countdownLabel.text = "ТАЙМЕР • $countdownSeconds СЕК."
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
-        countdownColumn.addView(countdownLabel)
-        countdownColumn.addView(countdownSeek, LinearLayout.LayoutParams(-1, dp(42)))
-        optionsRow.addView(countdownColumn, LinearLayout.LayoutParams(0, -2, 1.5f))
-        settings.addView(optionsRow)
+        controlsPanel.addView(countdownSeek, LinearLayout.LayoutParams(-1, dp(40)))
 
-        val actionRow = LinearLayout(this).apply {
+        status = TextView(this).apply {
+            text = "КАМЕРА ГОТОВА"
+            textSize = 10f
+            setTextColor(0xFFB5C2D6.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
+            setPadding(0, dp(4), 0, dp(4))
         }
+        controlsPanel.addView(status, LinearLayout.LayoutParams(-1, 0, 1f))
+
         recordButton = Button(this).apply {
-            text = "●  НАЧАТЬ ЗАПИСЬ"
+            text = "●  ЗАПИСЬ"
             textSize = 13f
             setOnClickListener { beginCountdown() }
         }
-        styleButton(recordButton, 0xFFE54858.toInt(), 0xFFFFFFFF.toInt(), 50)
-        actionRow.addView(recordButton, LinearLayout.LayoutParams(0, dp(50), 1f).apply {
-            marginEnd = dp(8)
-        })
-        stopButton = Button(this).apply {
-            text = "■  СТОП"
-            textSize = 12f
-            visibility = View.GONE
-            setOnClickListener { stopRecording() }
-        }
-        styleButton(stopButton, 0xFF3A202A.toInt(), 0xFFFFAAB2.toInt(), 50)
-        actionRow.addView(stopButton, LinearLayout.LayoutParams(dp(104), dp(50)))
-        settings.addView(actionRow)
-        root.addView(settings, LinearLayout.LayoutParams(-1, -2))
+        styleButton(recordButton, 0xFFE54858.toInt(), 0xFFFFFFFF.toInt(), 14)
+        controlsPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(52)))
+        root.addView(controlsPanel, LinearLayout.LayoutParams(panelWidth, -1))
         setContentView(root)
     }
 
@@ -486,7 +423,7 @@ class MainActivity : AppCompatActivity() {
                             null
                         )
                     }
-                    status.text = if (event.hasError()) "Ошибка сохранения" else "Сохранено в галерею: $fileName"
+                    status.text = if (event.hasError()) "Ошибка сохранения" else "Сохранено: $fileName"
                     Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
                 }
             }
