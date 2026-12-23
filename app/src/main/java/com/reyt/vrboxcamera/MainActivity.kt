@@ -405,6 +405,8 @@ class MainActivity : AppCompatActivity() {
             when (event) {
                 is VideoRecordEvent.Start -> {
                     recordingActive = true
+                    controlsPanel.visibility = View.GONE
+                    stopButton.visibility = View.GONE
                     recordButton.isEnabled = true
                     recordButton.text = "● ИДЁТ ЗАПИСЬ"
                     status.text = "ЗАПИСЬ ИДЁТ • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
@@ -413,6 +415,7 @@ class MainActivity : AppCompatActivity() {
                     recording = null
                     recordingActive = false
                     stopButton.visibility = View.GONE
+                    controlsPanel.visibility = View.VISIBLE
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
                     if (!event.hasError() && legacyFile != null) {
