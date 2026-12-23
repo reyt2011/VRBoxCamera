@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private var recording: Recording? = null
     private var countdownTimer: CountDownTimer? = null
     private var frontCamera = false
+    private var selectedCameraId: String? = null
     private var qualityIndex = 1 // Start at 720p to reduce recording load on mid-range phones.
     private var countdownSeconds = 3
     private var lastTapAt = 0L
@@ -154,10 +155,7 @@ class MainActivity : AppCompatActivity() {
         cameraButton = Button(this).apply {
             text = "↻  СМЕНИТЬ КАМЕРУ"
             textSize = 11f
-            setOnClickListener {
-                frontCamera = !frontCamera
-                startCamera()
-            }
+            setOnClickListener { showCameraPicker() }
         }
         styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
         controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
@@ -267,9 +265,15 @@ class MainActivity : AppCompatActivity() {
                 val provider = future.get()
                 cameraProvider = provider
                 provider.unbindAll()
-                val selector = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-                // Prefer CameraX logical zoom: Android may switch to the physical 0.6x
-                // lens internally even when the lens is not exposed as a separate camera ID.
+                val chosenId = selectedCameraId
+                val selector = if (chosenId != null) {
+                    CameraSelector.Builder().addCameraFilter { infos ->
+                        infos.filter { info ->
+                            try { Camera2CameraInfo.from(info).cameraId == chosenId }
+                            catch (_: Exception) { false }
+                        }
+                    }.build()
+                } else if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 activeWideTarget = null
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(qualities[qualityIndex]))
@@ -315,11 +319,71 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    private fun toggleWideMode() {
-        if (boundCamera == null) return
-        wideMode = !wideMode
-        status.text = if (wideMode) "Переключаю на ультраширокую камеру…" else "Возвращаю основную камеру…"
-        startCamera()
+    private fun toggleWideMode() { showCameraPicker() }
+
+    private fun showCameraPicker() {
+        val provider = cameraProvider ?: return
+        try {
+            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val exposed = provider.availableCameraInfos.mapNotNull { info ->
+                try {
+                    val id = Camera2CameraInfo.from(info).cameraId
+                    val c = manager.getCameraCharacteristics(id)
+                    val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
+                        CameraCharacteristics.LENS_FACING_BACK -> "Задняя"
+                        CameraCharacteristics.LENS_FACING_FRONT -> "Передняя"
+                        else -> "Другая"
+                    }
+                    val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "фокус неизвестен"
+                    id to "$facing • камера $id • $focal"
+                } catch (_: Exception) { null }
+            }.distinctBy { it.first }
+
+            val physical = mutableListOf<String>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                for (id in manager.cameraIdList) {
+                    val c = manager.getCameraCharacteristics(id)
+                    for (pid in c.physicalCameraIds) {
+                        val pc = manager.getCameraCharacteristics(pid)
+                        val focal = pc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                            ?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "фокус неизвестен"
+                        physical += "Модуль $pid • $focal (логическая камера $id)"
+                    }
+                }
+            }
+
+            val labels = mutableListOf("Авто • основная задняя камера")
+            labels += exposed.map { it.second }
+            labels += physical.map { "ℹ $it — системный модуль, не отдельный CameraX ID" }
+            val selectedIndex = if (selectedCameraId == null) 0 else
+                exposed.indexOfFirst { it.first == selectedCameraId }.let { if (it >= 0) it + 1 else 0 }
+
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Камеры телефона")
+                .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, which ->
+                    if (which == 0) {
+                        selectedCameraId = null
+                        frontCamera = false
+                        zoomButton.text = "ОБЪЕКТИВЫ"
+                        dialog.dismiss()
+                        startCamera()
+                    } else if (which <= exposed.size) {
+                        selectedCameraId = exposed[which - 1].first
+                        frontCamera = false
+                        zoomButton.text = "КАМЕРА $selectedCameraId"
+                        dialog.dismiss()
+                        startCamera()
+                    } else {
+                        Toast.makeText(this, "Модуль входит в логическую камеру. Его прямой выбор требует отдельного Camera2-пайплайна.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("Закрыть", null)
+                .show()
+            status.text = "Отдельных камер: ${exposed.size}; физических модулей: ${physical.size}"
+        } catch (e: Exception) {
+            status.text = "Ошибка списка камер: ${e.localizedMessage}"
+        }
     }
 
     private fun findUltraWideCameraTarget(provider: ProcessCameraProvider): WideCameraTarget? {
