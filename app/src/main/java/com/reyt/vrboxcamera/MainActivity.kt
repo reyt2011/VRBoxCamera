@@ -12,6 +12,9 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.graphics.ImageFormat
 import android.media.ImageReader
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.Handler
 import android.os.Looper
 import android.os.Build
@@ -78,6 +81,11 @@ class MainActivity : AppCompatActivity() {
     private var discoveredHiddenCameraIds: List<String> = emptyList()
     private var camera2PreviewDevice: CameraDevice? = null
     private var camera2PreviewSession: CameraCaptureSession? = null
+    private var camera2PreviewSurface: android.view.Surface? = null
+    private var camera2MediaRecorder: MediaRecorder? = null
+    private var camera2OutputUri: Uri? = null
+    private var camera2OutputDescriptor: ParcelFileDescriptor? = null
+    private var camera2RecordingActive = false
     private var usingDirectCamera2 = false
     private var qualityIndex = 1 // Start at 720p to reduce recording load on mid-range phones.
     private var countdownSeconds = 3
@@ -363,6 +371,7 @@ class MainActivity : AppCompatActivity() {
         try { camera2PreviewDevice?.close() } catch (_: Exception) {}
         camera2PreviewSession = null
         camera2PreviewDevice = null
+        camera2PreviewSurface = null
         usingDirectCamera2 = false
         if (wasDirect && ::stereoPreview.isInitialized) stereoPreview.releaseCamera2Surface()
     }
@@ -382,30 +391,8 @@ class MainActivity : AppCompatActivity() {
                     usingDirectCamera2 = true
                     stereoPreview.camera2Surface { surface ->
                         if (camera2PreviewDevice !== device) return@camera2Surface
-                        try {
-                            device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
-                                override fun onConfigured(session: CameraCaptureSession) {
-                                    if (camera2PreviewDevice !== device) { session.close(); return }
-                                    camera2PreviewSession = session
-                                    try {
-                                        val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                            addTarget(surface)
-                                            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                                        }.build()
-                                        session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
-                                        status.text = "КАМЕРА $id • ПРЯМОЙ CAMERA2 PREVIEW"
-                                    } catch (e: Exception) {
-                                        status.text = "Ошибка потока ID $id: ${e.localizedMessage}"
-                                    }
-                                }
-                                override fun onConfigureFailed(session: CameraCaptureSession) {
-                                    status.text = "Прошивка отклонила preview ID $id"
-                                    session.close()
-                                }
-                            }, Handler(Looper.getMainLooper()))
-                        } catch (e: Exception) {
-                            status.text = "Ошибка запуска ID $id: ${e.localizedMessage}"
-                        }
+                        camera2PreviewSurface = surface
+                        configureCamera2PreviewSession(device, surface, id)
                     }
                 }
                 override fun onDisconnected(device: CameraDevice) {
@@ -421,6 +408,161 @@ class MainActivity : AppCompatActivity() {
             }, Handler(Looper.getMainLooper()))
         } catch (e: Exception) {
             status.text = "Не удалось открыть ID $id: ${e.localizedMessage}"
+        }
+    }
+
+    private fun configureCamera2PreviewSession(device: CameraDevice, surface: android.view.Surface, id: String) {
+        try {
+            device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(session: CameraCaptureSession) {
+                    if (camera2PreviewDevice !== device) { session.close(); return }
+                    camera2PreviewSession = session
+                    try {
+                        val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                            addTarget(surface)
+                            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                        }.build()
+                        session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
+                        status.text = "КАМЕРА $id • ШИРИК PREVIEW ГОТОВ • МОЖНО ЗАПИСЫВАТЬ"
+                        recordButton.isEnabled = true
+                    } catch (e: Exception) {
+                        status.text = "Ошибка потока ID $id: ${e.localizedMessage}"
+                    }
+                }
+                override fun onConfigureFailed(session: CameraCaptureSession) {
+                    status.text = "Прошивка отклонила preview ID $id"
+                    session.close()
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (e: Exception) {
+            status.text = "Ошибка запуска ID $id: ${e.localizedMessage}"
+        }
+    }
+
+    private fun startCamera2Recording() {
+        val device = camera2PreviewDevice
+        val previewSurface = camera2PreviewSurface
+        if (device == null || previewSurface == null || camera2RecordingActive) {
+            status.text = "Ширик ещё запускается — подожди пару секунд"
+            recordButton.isEnabled = true
+            return
+        }
+        val fileName = "VRBox_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
+        var recorder: MediaRecorder? = null
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/VRBoxCamera")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Не удалось создать файл видео")
+            camera2OutputUri = uri
+            val descriptor = contentResolver.openFileDescriptor(uri, "w")
+                ?: throw IllegalStateException("Не удалось открыть файл видео")
+            camera2OutputDescriptor = descriptor
+
+            val audioAllowed = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            if (audioAllowed) recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setOutputFile(descriptor.fileDescriptor)
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            if (audioAllowed) recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setVideoSize(1280, 720)
+            recorder.setVideoFrameRate(30)
+            recorder.setVideoEncodingBitRate(5_000_000)
+            recorder.setOrientationHint(0)
+            recorder.prepare()
+            camera2MediaRecorder = recorder
+
+            val recordSurface = recorder.surface
+            device.createCaptureSession(listOf(previewSurface, recordSurface), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(session: CameraCaptureSession) {
+                    if (camera2PreviewDevice !== device) { session.close(); return }
+                    camera2PreviewSession = session
+                    try {
+                        val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                            addTarget(previewSurface)
+                            addTarget(recordSurface)
+                            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                        }.build()
+                        session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
+                        recorder.start()
+                        camera2RecordingActive = true
+                        recordingActive = true
+                        controlsScroll.visibility = View.GONE
+                        stopButton.visibility = View.GONE
+                        recordButton.isEnabled = true
+                        recordButton.text = "● ИДЁТ ЗАПИСЬ"
+                        status.text = "ЗАПИСЬ ШИРИКА • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
+                    } catch (e: Exception) {
+                        status.text = "Не удалось начать запись ширика: ${e.localizedMessage}"
+                        cleanupCamera2Recorder(false)
+                        configureCamera2PreviewSession(device, previewSurface, selectedCameraId ?: "2")
+                        recordButton.isEnabled = true
+                    }
+                }
+                override fun onConfigureFailed(session: CameraCaptureSession) {
+                    session.close()
+                    status.text = "Прошивка не разрешила запись с этого объектива"
+                    cleanupCamera2Recorder(false)
+                    configureCamera2PreviewSession(device, previewSurface, selectedCameraId ?: "2")
+                    recordButton.isEnabled = true
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (e: Exception) {
+            status.text = "Ошибка подготовки записи: ${e.localizedMessage}"
+            cleanupCamera2Recorder(false)
+            recordButton.isEnabled = true
+        }
+    }
+
+    private fun cleanupCamera2Recorder(save: Boolean) {
+        try { camera2MediaRecorder?.reset() } catch (_: Exception) {}
+        try { camera2MediaRecorder?.release() } catch (_: Exception) {}
+        camera2MediaRecorder = null
+        try { camera2OutputDescriptor?.close() } catch (_: Exception) {}
+        camera2OutputDescriptor = null
+        val uri = camera2OutputUri
+        camera2OutputUri = null
+        if (uri != null) {
+            if (save) {
+                val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                try { contentResolver.update(uri, values, null, null) } catch (_: Exception) {}
+            } else {
+                try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+            }
+        }
+        camera2RecordingActive = false
+        recordingActive = false
+        stopButton.visibility = View.GONE
+        controlsScroll.visibility = View.VISIBLE
+        recordButton.isEnabled = true
+        recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
+    }
+
+    private fun stopCamera2Recording() {
+        val recorder = camera2MediaRecorder
+        var saved = false
+        try {
+            recorder?.stop()
+            saved = true
+        } catch (e: Exception) {
+            status.text = "Видео слишком короткое или не удалось завершить файл"
+        }
+        val device = camera2PreviewDevice
+        val surface = camera2PreviewSurface
+        try { camera2PreviewSession?.close() } catch (_: Exception) {}
+        camera2PreviewSession = null
+        cleanupCamera2Recorder(saved)
+        if (device != null && surface != null) configureCamera2PreviewSession(device, surface, selectedCameraId ?: "2")
+        if (saved) {
+            status.text = "Ширик сохранён в Movies/VRBoxCamera"
+            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -801,8 +943,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun beginCountdown() {
         if (recording != null || countdownTimer != null) return
-        if (videoCapture == null) {
+        if (videoCapture == null && !usingDirectCamera2) {
             Toast.makeText(this, "Камера ещё запускается", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (usingDirectCamera2 && camera2PreviewSession == null) {
+            Toast.makeText(this, "Ширик ещё запускается — подожди пару секунд", Toast.LENGTH_SHORT).show()
             return
         }
         recordButton.isEnabled = false
@@ -824,6 +970,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startRecordingNow() {
+        if (usingDirectCamera2) {
+            startCamera2Recording()
+            return
+        }
         val capture = videoCapture ?: return
         val fileName = "VRBox_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
         val legacyFile = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -888,6 +1038,10 @@ class MainActivity : AppCompatActivity() {
     private fun stopRecording() {
         countdownTimer?.cancel()
         countdownTimer = null
+        if (camera2RecordingActive) {
+            stopCamera2Recording()
+            return
+        }
         recording?.stop()
         stopButton.visibility = View.GONE
         status.text = "Завершаю сохранение видео…"
