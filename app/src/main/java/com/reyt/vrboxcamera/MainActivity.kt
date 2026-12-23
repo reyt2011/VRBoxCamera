@@ -1126,7 +1126,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun beginScreenStream(projectionData: Intent) {
-        streamRoomCode = UUID.randomUUID().toString().replace("-", "").take(8).uppercase(Locale.US)
+        streamRoomCode = UUID.randomUUID().toString().replace("-", "").take(12).uppercase(Locale.US)
         try {
             ContextCompat.startForegroundService(this, Intent(this, StreamForegroundService::class.java))
             screenStreamer = WebRtcScreenStreamer(
@@ -1138,6 +1138,7 @@ class MainActivity : AppCompatActivity() {
                         streamDot.visibility = View.VISIBLE
                         controlsScroll.visibility = View.GONE
                         stopButton.visibility = View.GONE
+                        streamButton.isEnabled = true
                         streamButton.text = "■  ОСТАНОВИТЬ ТРАНСЛЯЦИЮ"
                         Toast.makeText(this, "Трансляция подключена • код $streamRoomCode", Toast.LENGTH_LONG).show()
                     }
@@ -1150,6 +1151,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             )
+            streamButton.isEnabled = false
+            streamButton.text = "ПОДКЛЮЧАЮ…"
             screenStreamer?.start()
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VRBoxCamera room", streamRoomCode))
@@ -1167,7 +1170,7 @@ class MainActivity : AppCompatActivity() {
         streamingActive = false
         if (::streamDot.isInitialized) streamDot.visibility = View.GONE
         try { stopService(Intent(this, StreamForegroundService::class.java)) } catch (_: Exception) {}
-        if (::streamButton.isInitialized) streamButton.text = "↗  ТРАНСЛЯЦИЯ НА ПК"
+        if (::streamButton.isInitialized) { streamButton.isEnabled = true; streamButton.text = "↗  ТРАНСЛЯЦИЯ НА ПК" }
         if (::controlsScroll.isInitialized && !recordingActive) controlsScroll.visibility = View.VISIBLE
         if (::stopButton.isInitialized && !recordingActive) stopButton.visibility = View.GONE
         if (::status.isInitialized) status.text = statusMessage
@@ -1176,7 +1179,9 @@ class MainActivity : AppCompatActivity() {
     private fun stopRecording() {
         countdownTimer?.cancel()
         countdownTimer = null
-        if (streamingActive) stopScreenStream()
+        val hadStream = streamingActive
+        if (hadStream) stopScreenStream()
+        if (!recordingActive && !camera2RecordingActive && recording == null) return
         if (camera2RecordingActive) {
             stopCamera2Recording()
             return
