@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.Camera
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
@@ -39,16 +40,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordButton: Button
     private lateinit var stopButton: Button
     private lateinit var cameraButton: Button
+    private lateinit var zoomButton: Button
     private lateinit var qualityButton: Button
     private lateinit var countdownLabel: TextView
     private lateinit var countdownSeek: SeekBar
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var boundCamera: Camera? = null
+    private var wideMode = false
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private var countdownTimer: CountDownTimer? = null
     private var frontCamera = false
-    private var qualityIndex = 0
+    private var qualityIndex = 1 // Start at 720p to reduce recording load on mid-range phones.
     private var countdownSeconds = 3
     private var lastTapAt = 0L
     private var recordingActive = false
@@ -96,6 +100,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         header.addView(cameraButton)
+        zoomButton = Button(this).apply {
+            text = "1.0x"
+            setOnClickListener { toggleWideMode() }
+        }
+        header.addView(zoomButton)
         root.addView(header)
 
         val previewPanel = LinearLayout(this).apply {
@@ -155,7 +164,7 @@ class MainActivity : AppCompatActivity() {
         settings.addView(countdownSeek)
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
         qualityButton = Button(this).apply {
-            text = "Качество: 1080p"
+            text = "Качество: 720p"
             setOnClickListener {
                 qualityIndex = (qualityIndex + 1) % qualities.size
                 text = "Качество: ${qualityNames[qualityIndex]}"
@@ -199,24 +208,42 @@ class MainActivity : AppCompatActivity() {
                     .setQualitySelector(QualitySelector.from(qualities[qualityIndex]))
                     .build()
                 val capture = VideoCapture.withOutput(recorder)
-                val left = Preview.Builder().build().also { it.setSurfaceProvider(leftPreview.surfaceProvider) }
-                val right = Preview.Builder().build().also { it.setSurfaceProvider(rightPreview.surfaceProvider) }
-                try {
-                    provider.bindToLifecycle(this, selector, left, right, capture)
-                    rightPreview.visibility = View.VISIBLE
-                    status.text = "КАМЕРА ГОТОВА • ${qualityNames[qualityIndex]}"
-                } catch (_: Exception) {
-                    provider.unbindAll()
-                    val single = Preview.Builder().build().also { it.setSurfaceProvider(leftPreview.surfaceProvider) }
-                    provider.bindToLifecycle(this, selector, single, capture)
-                    rightPreview.visibility = View.INVISIBLE
-                    status.text = "Ограничение камеры: доступен один Preview"
+                // One camera preview stream only: avoids requesting two hardware preview outputs.
+                // A dedicated stereo renderer will duplicate this single stream for both VR eyes.
+                val single = Preview.Builder().build().also {
+                    it.setSurfaceProvider(leftPreview.surfaceProvider)
                 }
+                boundCamera = provider.bindToLifecycle(this, selector, single, capture)
+                rightPreview.visibility = View.GONE
                 videoCapture = capture
+                wideMode = false
+                zoomButton.text = "1.0x"
+                status.text = "КАМЕРА ГОТОВА • ${qualityNames[qualityIndex]} • один поток"
             } catch (e: Exception) {
                 status.text = "Ошибка камеры: ${e.localizedMessage ?: "неизвестно"}"
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+
+    private fun toggleWideMode() {
+        val camera = boundCamera ?: return
+        val minZoom = camera.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
+        if (!wideMode) {
+            if (minZoom <= 0.6f) {
+                camera.cameraControl.setZoomRatio(0.6f)
+                wideMode = true
+                zoomButton.text = "0.6x"
+                status.text = "ШИРОКИЙ УГОЛ • 0.6x"
+            } else {
+                Toast.makeText(this, "0.6x не предоставляется камерой этого телефона", Toast.LENGTH_LONG).show()
+            }
+        } else {
+            camera.cameraControl.setZoomRatio(1f)
+            wideMode = false
+            zoomButton.text = "1.0x"
+            status.text = "ОБЫЧНЫЙ УГОЛ • 1.0x"
+        }
     }
 
     private fun beginCountdown() {
