@@ -31,6 +31,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     private var matrixHandle = 0
     private var cropHandle = 0
     private var aspectHandle = 0
+    private var rotationHandle = 0
+    @Volatile private var rotationDegrees = 0
     private var viewWidth = 1
     private var viewHeight = 1
     private var bufferWidth = 1
@@ -69,6 +71,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         matrixHandle = GLES20.glGetUniformLocation(program, "uTexMatrix")
         cropHandle = GLES20.glGetUniformLocation(program, "uCrop")
         aspectHandle = GLES20.glGetUniformLocation(program, "uAspect")
+        rotationHandle = GLES20.glGetUniformLocation(program, "uRotation")
 
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
@@ -121,6 +124,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         }
         GLES20.glUniform2f(cropHandle, cropX, cropY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
+        GLES20.glUniform1f(rotationHandle, Math.toRadians(rotationDegrees.toDouble()).toFloat())
 
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(positionHandle)
@@ -151,6 +155,10 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         val surface = Surface(st)
         cameraSurface = surface
         val executor: Executor = ContextCompat.getMainExecutor(context)
+        request.setTransformationInfoListener(executor) { info ->
+            rotationDegrees = info.rotationDegrees
+            requestRender()
+        }
         request.provideSurface(surface, executor) {
             queueEvent {
                 cameraSurface?.release()
@@ -213,6 +221,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             uniform samplerExternalOES sTexture;
             uniform vec2 uCrop;
             uniform float uAspect;
+            uniform float uRotation;
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
@@ -227,7 +236,11 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
                 if (radius > 0.96) {
                     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                 } else {
-                    vec2 uv = (vTexCoord - 0.5) * uCrop + 0.5;
+                    vec2 centered = vTexCoord - 0.5;
+                    float c = cos(uRotation);
+                    float s = sin(uRotation);
+                    vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
+                    vec2 uv = rotated * uCrop + 0.5;
                     gl_FragColor = texture2D(sTexture, uv);
                 }
             }
