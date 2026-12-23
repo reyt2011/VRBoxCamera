@@ -49,7 +49,9 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     init {
         setEGLContextClientVersion(2)
         setRenderer(this)
-        renderMode = RENDERMODE_CONTINUOUSLY
+        // Render only when CameraX delivers a new frame; avoids wasting GPU time
+        // continuously redrawing an unchanged camera texture.
+        renderMode = RENDERMODE_WHEN_DIRTY
         preserveEGLContextOnPause = true
     }
 
