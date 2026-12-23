@@ -47,6 +47,8 @@ class WebRtcScreenStreamer(
     private var videoTrack: VideoTrack? = null
     @Volatile private var closed = false
     @Volatile private var connectedReported = false
+    @Volatile private var remoteDescriptionReady = false
+    private val pendingRemoteCandidates = java.util.concurrent.CopyOnWriteArrayList<org.webrtc.IceCandidate>()
 
     fun start() {
         try {
@@ -159,6 +161,9 @@ class WebRtcScreenStreamer(
                 val connection = peer ?: return
                 connection.setRemoteDescription(object : SdpObserver {
                     override fun onSetSuccess() {
+                        remoteDescriptionReady = true
+                        pendingRemoteCandidates.forEach { connection.addIceCandidate(it) }
+                        pendingRemoteCandidates.clear()
                         connection.createAnswer(object : SdpObserver {
                             override fun onCreateSuccess(answer: SessionDescription?) {
                                 if (answer == null) return
@@ -187,9 +192,10 @@ class WebRtcScreenStreamer(
             "candidate" -> {
                 val c = message.optJSONObject("candidate") ?: return
                 try {
-                    peer?.addIceCandidate(org.webrtc.IceCandidate(
+                    val candidate = org.webrtc.IceCandidate(
                         c.optString("sdpMid"), c.optInt("sdpMLineIndex"), c.optString("candidate")
-                    ))
+                    )
+                    if (remoteDescriptionReady) peer?.addIceCandidate(candidate) else pendingRemoteCandidates.add(candidate)
                 } catch (_: Exception) {}
             }
             "peer-left" -> onStatus("Браузер отключился")
