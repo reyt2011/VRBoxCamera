@@ -58,6 +58,8 @@ class MainActivity : AppCompatActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
     private var wideMode = false
+    private data class WideCameraTarget(val logicalCameraId: String, val physicalCameraId: String?, val focalLength: Float)
+    private var activeWideTarget: WideCameraTarget? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private var countdownTimer: CountDownTimer? = null
