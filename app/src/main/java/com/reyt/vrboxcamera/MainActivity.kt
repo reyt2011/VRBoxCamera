@@ -1,6 +1,9 @@
 package com.reyt.vrboxcamera
 
 import android.Manifest
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.media.MediaScannerConnection
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -26,6 +29,8 @@ import androidx.camera.core.Camera
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.OutputOptions
 import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
@@ -432,9 +437,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRecordingNow() {
         val capture = videoCapture ?: return
-        val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
-        val file = File(dir, "VRBox_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4")
-        val options = FileOutputOptions.Builder(file).build()
+        val fileName = "VRBox_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
+        val legacyFile = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
+            File(dir, fileName)
+        } else null
+
+        // Android 10+: write directly into the public Movies/VRBoxCamera gallery folder.
+        // Older Android versions use the app folder and are indexed after recording.
+        val options: OutputOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/VRBoxCamera")
+            }
+            MediaStoreOutputOptions.Builder(
+                contentResolver,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            ).setContentValues(values).build()
+        } else {
+            FileOutputOptions.Builder(legacyFile!!).build()
+        }
         var pending = capture.output.prepareRecording(this, options)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             pending = pending.withAudioEnabled()
@@ -453,7 +476,15 @@ class MainActivity : AppCompatActivity() {
                     stopButton.visibility = View.GONE
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
-                    status.text = if (event.hasError()) "Ошибка сохранения" else "Сохранено: ${file.name}"
+                    if (!event.hasError() && legacyFile != null) {
+                        MediaScannerConnection.scanFile(
+                            this,
+                            arrayOf(legacyFile.absolutePath),
+                            arrayOf("video/mp4"),
+                            null
+                        )
+                    }
+                    status.text = if (event.hasError()) "Ошибка сохранения" else "Сохранено в галерею: $fileName"
                     Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
                 }
             }
