@@ -7,6 +7,13 @@ import android.media.MediaScannerConnection
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.graphics.ImageFormat
+import android.media.ImageReader
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -66,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private var frontCamera = false
     private var selectedCameraId: String? = null
     private var selectedPhysicalCameraId: String? = null
+    private var discoveredHiddenCameraIds: List<String> = emptyList()
     private var qualityIndex = 1 // Start at 720p to reduce recording load on mid-range phones.
     private var countdownSeconds = 3
     private var lastTapAt = 0L
@@ -462,6 +470,7 @@ class MainActivity : AppCompatActivity() {
                     // Not exposed by this firmware.
                 }
             }
+            discoveredHiddenCameraIds = hiddenIds.toList()
             lines += "СКРЫТЫЕ CAMERA2 ID (проверка 0..511): ${if (hiddenIds.isEmpty()) "НЕ НАЙДЕНЫ" else hiddenIds.joinToString()}"
             for (hiddenId in hiddenIds) {
                 try {
@@ -557,8 +566,115 @@ class MainActivity : AppCompatActivity() {
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VRBoxCamera diagnostics", report))
                 Toast.makeText(this, "Отчёт скопирован. Вставь его в чат.", Toast.LENGTH_LONG).show()
             }
+            .setNeutralButton("Проверить запуск ID") { _, _ -> probeHiddenCameraStreams() }
             .setNegativeButton("Закрыть", null)
             .show()
+    }
+
+    // Open each hidden Camera2 ID, configure a preview session and wait for a real frame.
+    private fun probeHiddenCameraStreams() {
+        val ids = discoveredHiddenCameraIds
+        if (ids.isEmpty()) {
+            Toast.makeText(this, "Сначала запусти диагностику, скрытые ID не найдены", Toast.LENGTH_LONG).show()
+            return
+        }
+        val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+        val handler = Handler(Looper.getMainLooper())
+        val results = mutableListOf<String>()
+        Toast.makeText(this, "Проверяю ${ids.size} скрытые камеры… до 20 секунд", Toast.LENGTH_LONG).show()
+        var index = 0
+
+        fun nextCamera() {
+            if (index >= ids.size) {
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Результат проверки скрытых камер")
+                    .setMessage(results.joinToString("\\n\\n") + "\\n\\n«КАДР ПОЛУЧЕН» означает, что камера реально выдала изображение.")
+                    .setPositiveButton("Готово", null)
+                    .show()
+                return
+            }
+            val id = ids[index++]
+            val reader = try {
+                ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2)
+            } catch (e: Exception) {
+                results += "ID $id: ImageReader error — ${e.message}"
+                nextCamera()
+                return
+            }
+            var device: CameraDevice? = null
+            var session: CameraCaptureSession? = null
+            var finished = false
+
+            fun finishOne(message: String) {
+                if (finished) return
+                finished = true
+                handler.removeCallbacksAndMessages("probe_$id")
+                results += "ID $id: $message"
+                try { session?.close() } catch (_: Exception) {}
+                try { device?.close() } catch (_: Exception) {}
+                try { reader.close() } catch (_: Exception) {}
+                handler.postDelayed({ nextCamera() }, 250)
+            }
+
+            reader.setOnImageAvailableListener({ source ->
+                val frame = try { source.acquireLatestImage() } catch (_: Exception) { null }
+                if (frame != null) {
+                    frame.close()
+                    finishOne("КАДР ПОЛУЧЕН — камера открылась и выдала изображение")
+                }
+            }, handler)
+
+            val timeout = Runnable {
+                finishOne(
+                    if (device == null) "ТАЙМАУТ — не удалось открыть за 5 секунд"
+                    else if (session == null) "ОТКРЫТА, НО СЕССИЯ НЕ СОЗДАНА (таймаут)"
+                    else "ПОТОК НЕ ПРИШЁЛ (таймаут)"
+                )
+            }
+            handler.postAtTime(timeout, "probe_$id", android.os.SystemClock.uptimeMillis() + 5000L)
+
+            try {
+                manager.openCamera(id, object : CameraDevice.StateCallback() {
+                    override fun onOpened(camera: CameraDevice) {
+                        if (finished) { camera.close(); return }
+                        device = camera
+                        try {
+                            camera.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
+                                override fun onConfigured(configured: CameraCaptureSession) {
+                                    if (finished) { configured.close(); return }
+                                    session = configured
+                                    try {
+                                        val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                            addTarget(reader.surface)
+                                            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                        }.build()
+                                        configured.setRepeatingRequest(request, null, handler)
+                                    } catch (e: Exception) {
+                                        finishOne("ОТКРЫТА, ОШИБКА ЗАПУСКА ПОТОКА: ${e.message}")
+                                    }
+                                }
+                                override fun onConfigureFailed(failed: CameraCaptureSession) {
+                                    finishOne("ОТКРЫТА, НО ПРОШИВКА ОТКЛОНИЛА PREVIEW-СЕССИЮ")
+                                }
+                            }, handler)
+                        } catch (e: Exception) {
+                            finishOne("ОТКРЫТА, ОШИБКА СОЗДАНИЯ СЕССИИ: ${e.message}")
+                        }
+                    }
+                    override fun onDisconnected(camera: CameraDevice) {
+                        camera.close()
+                        finishOne("ОТКЛЮЧЕНА СИСТЕМОЙ")
+                    }
+                    override fun onError(camera: CameraDevice, error: Int) {
+                        camera.close()
+                        finishOne("ОШИБКА ОТКРЫТИЯ: код $error")
+                    }
+                }, handler)
+            } catch (e: Exception) {
+                finishOne("ОШИБКА ОТКРЫТИЯ: ${e.javaClass.simpleName}: ${e.message}")
+            }
+        }
+        nextCamera()
     }
 
     private fun beginCountdown() {
