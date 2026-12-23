@@ -3,11 +3,14 @@ package com.reyt.vrboxcamera
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.CountDownTimer
 import android.os.Environment
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,37 +31,39 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
     private lateinit var leftPreview: PreviewView
     private lateinit var rightPreview: PreviewView
     private lateinit var status: TextView
     private lateinit var recordButton: Button
+    private lateinit var stopButton: Button
     private lateinit var cameraButton: Button
     private lateinit var qualityButton: Button
-    private lateinit var executor: ExecutorService
+    private lateinit var countdownLabel: TextView
+    private lateinit var countdownSeek: SeekBar
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
+    private var countdownTimer: CountDownTimer? = null
     private var frontCamera = false
     private var qualityIndex = 0
+    private var countdownSeconds = 3
+    private var lastTapAt = 0L
+    private var recordingActive = false
     private val qualities = listOf(Quality.FHD, Quality.HD, Quality.SD)
     private val qualityNames = listOf("1080p", "720p", "480p")
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        val cameraGranted = result[Manifest.permission.CAMERA] == true
-        if (cameraGranted) startCamera()
-        else status.text = "Нужно разрешить доступ к камере"
+        if (result[Manifest.permission.CAMERA] == true) startCamera()
+        else status.text = "Разреши доступ к камере в настройках Android"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        executor = Executors.newSingleThreadExecutor()
         buildUi()
         if (hasPermissions()) startCamera() else permissionLauncher.launch(
             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -68,45 +73,87 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF080B10.toInt())
+            setPadding(12, 8, 12, 10)
+            setBackgroundColor(0xFF080D16.toInt())
         }
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(12, 8, 12, 8)
-            setBackgroundColor(0xFF111923.toInt())
+            setPadding(8, 8, 8, 8)
+            setBackgroundColor(0xFF151F30.toInt())
         }
         status = TextView(this).apply {
-            text = "VR BOX CAMERA"
+            text = "VR BOX CAMERA  •  ГОТОВА"
             textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(0xFFEAF2FF.toInt())
         }
         header.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
         cameraButton = Button(this).apply {
-            text = "Камера: задняя"
+            text = "Задняя камера"
             setOnClickListener {
                 frontCamera = !frontCamera
-                cameraButton.text = if (frontCamera) "Камера: передняя" else "Камера: задняя"
+                text = if (frontCamera) "Передняя камера" else "Задняя камера"
                 startCamera()
             }
         }
         header.addView(cameraButton)
         root.addView(header)
 
-        val previews = LinearLayout(this).apply {
+        val previewPanel = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(3, 8, 3, 8)
             setBackgroundColor(0xFF000000.toInt())
         }
         leftPreview = makePreview()
         rightPreview = makePreview()
-        previews.addView(leftPreview, LinearLayout.LayoutParams(0, -1, 1f))
-        previews.addView(rightPreview, LinearLayout.LayoutParams(0, -1, 1f))
-        root.addView(previews, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val controls = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(8, 4, 8, 8)
-            setBackgroundColor(0xFF111923.toInt())
+        previewPanel.addView(leftPreview, LinearLayout.LayoutParams(0, -1, 1f))
+        previewPanel.addView(rightPreview, LinearLayout.LayoutParams(0, -1, 1f))
+        previewPanel.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_UP) {
+                val now = System.currentTimeMillis()
+                if (recordingActive && now - lastTapAt in 1..450) {
+                    stopButton.visibility = View.VISIBLE
+                    status.text = "Кнопка остановки открыта"
+                    lastTapAt = 0L
+                } else {
+                    lastTapAt = now
+                }
+            }
+            true
         }
+        root.addView(previewPanel, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val settings = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(12, 8, 12, 4)
+            setBackgroundColor(0xFF151F30.toInt())
+        }
+        val settingsTitle = TextView(this).apply {
+            text = "НАСТРОЙКИ ЗАПИСИ"
+            textSize = 12f
+            setTextColor(0xFF8FB8FF.toInt())
+        }
+        settings.addView(settingsTitle)
+        countdownLabel = TextView(this).apply {
+            text = "Обратный отсчёт: 3 сек."
+            textSize = 14f
+            setTextColor(0xFFFFFFFF.toInt())
+        }
+        settings.addView(countdownLabel)
+        countdownSeek = SeekBar(this).apply {
+            max = 10
+            progress = countdownSeconds
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    countdownSeconds = progress
+                    countdownLabel.text = "Обратный отсчёт: $countdownSeconds сек."
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        settings.addView(countdownSeek)
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
         qualityButton = Button(this).apply {
             text = "Качество: 1080p"
             setOnClickListener {
@@ -116,12 +163,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
         recordButton = Button(this).apply {
-            text = "● Запись"
-            setOnClickListener { toggleRecording() }
+            text = "●  НАЧАТЬ ЗАПИСЬ"
+            setOnClickListener { beginCountdown() }
         }
-        controls.addView(qualityButton)
-        controls.addView(recordButton)
-        root.addView(controls)
+        stopButton = Button(this).apply {
+            text = "■  ОСТАНОВИТЬ"
+            visibility = View.GONE
+            setOnClickListener { stopRecording() }
+        }
+        row.addView(qualityButton)
+        row.addView(recordButton)
+        row.addView(stopButton)
+        settings.addView(row)
+        root.addView(settings)
         setContentView(root)
     }
 
@@ -134,41 +188,29 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     private fun startCamera() {
-        val providerFuture = ProcessCameraProvider.getInstance(this)
-        providerFuture.addListener({
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
             try {
-                val provider = providerFuture.get()
+                val provider = future.get()
                 cameraProvider = provider
                 provider.unbindAll()
-
-                val selector = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA
-                    else CameraSelector.DEFAULT_BACK_CAMERA
-
+                val selector = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(qualities[qualityIndex]))
                     .build()
                 val capture = VideoCapture.withOutput(recorder)
-
-                val left = Preview.Builder().build().also {
-                    it.setSurfaceProvider(leftPreview.surfaceProvider)
-                }
-                val right = Preview.Builder().build().also {
-                    it.setSurfaceProvider(rightPreview.surfaceProvider)
-                }
-
+                val left = Preview.Builder().build().also { it.setSurfaceProvider(leftPreview.surfaceProvider) }
+                val right = Preview.Builder().build().also { it.setSurfaceProvider(rightPreview.surfaceProvider) }
                 try {
                     provider.bindToLifecycle(this, selector, left, right, capture)
-                    status.text = "VR режим • ${qualityNames[qualityIndex]} • SBS"
-                } catch (dualError: Exception) {
-                    // Some phones do not support two independent preview outputs.
-                    // Keep the app usable with a single camera preview rather than crashing.
+                    rightPreview.visibility = View.VISIBLE
+                    status.text = "КАМЕРА ГОТОВА • ${qualityNames[qualityIndex]}"
+                } catch (_: Exception) {
                     provider.unbindAll()
-                    val single = Preview.Builder().build().also {
-                        it.setSurfaceProvider(leftPreview.surfaceProvider)
-                    }
+                    val single = Preview.Builder().build().also { it.setSurfaceProvider(leftPreview.surfaceProvider) }
                     provider.bindToLifecycle(this, selector, single, capture)
                     rightPreview.visibility = View.INVISIBLE
-                    status.text = "Один экран: телефон не поддержал два preview"
+                    status.text = "Ограничение камеры: доступен один Preview"
                 }
                 videoCapture = capture
             } catch (e: Exception) {
@@ -177,17 +219,32 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun toggleRecording() {
-        val capture = videoCapture ?: run {
+    private fun beginCountdown() {
+        if (recording != null || countdownTimer != null) return
+        if (videoCapture == null) {
             Toast.makeText(this, "Камера ещё запускается", Toast.LENGTH_SHORT).show()
             return
         }
-        if (recording != null) {
-            recording?.stop()
-            recording = null
-            recordButton.text = "● Запись"
+        recordButton.isEnabled = false
+        if (countdownSeconds == 0) {
+            startRecordingNow()
             return
         }
+        countdownTimer = object : CountDownTimer(countdownSeconds * 1000L, 1000L) {
+            override fun onTick(millisUntilFinished: Long) {
+                val seconds = (millisUntilFinished + 999L) / 1000L
+                status.text = "ЗАПИСЬ НАЧНЁТСЯ ЧЕРЕЗ $seconds…"
+                recordButton.text = "Старт через $seconds"
+            }
+            override fun onFinish() {
+                countdownTimer = null
+                startRecordingNow()
+            }
+        }.start()
+    }
+
+    private fun startRecordingNow() {
+        val capture = videoCapture ?: return
         val dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
         val file = File(dir, "VRBox_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4")
         val options = FileOutputOptions.Builder(file).build()
@@ -198,23 +255,36 @@ class MainActivity : AppCompatActivity() {
         recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
-                    recordButton.text = "■ Стоп"
-                    status.text = "Идёт запись…"
+                    recordingActive = true
+                    recordButton.isEnabled = true
+                    recordButton.text = "● ИДЁТ ЗАПИСЬ"
+                    status.text = "ЗАПИСЬ ИДЁТ • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
                 }
                 is VideoRecordEvent.Finalize -> {
                     recording = null
-                    recordButton.text = "● Запись"
-                    status.text = if (event.hasError()) "Ошибка сохранения видео" else "Сохранено: ${file.name}"
+                    recordingActive = false
+                    stopButton.visibility = View.GONE
+                    recordButton.isEnabled = true
+                    recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
+                    status.text = if (event.hasError()) "Ошибка сохранения" else "Сохранено: ${file.name}"
                     Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
                 }
             }
         }
     }
 
+    private fun stopRecording() {
+        countdownTimer?.cancel()
+        countdownTimer = null
+        recording?.stop()
+        stopButton.visibility = View.GONE
+        status.text = "Завершаю сохранение видео…"
+    }
+
     override fun onDestroy() {
+        countdownTimer?.cancel()
         recording?.stop()
         cameraProvider?.unbindAll()
-        executor.shutdown()
         super.onDestroy()
     }
 }
