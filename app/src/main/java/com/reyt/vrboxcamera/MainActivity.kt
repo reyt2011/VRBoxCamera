@@ -122,6 +122,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StreamDiagnostics.install(applicationContext)
         buildUi()
         if (hasPermissions()) startCamera() else permissionLauncher.launch(
             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -297,6 +298,22 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(streamButton, 0xFF174B79.toInt(), 0xFFEAF5FF.toInt(), 14)
         controlsPanel.addView(streamButton, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
+        val logButton = Button(this).apply {
+            text = "Последняя ошибка стрима"
+            setOnClickListener {
+                val report = StreamDiagnostics.report(this@MainActivity)
+                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Журнал трансляции")
+                    .setMessage(report)
+                    .setPositiveButton("Копировать") { _, _ ->
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Stream log", report))
+                        Toast.makeText(this@MainActivity, "Скопировано", Toast.LENGTH_SHORT).show()
+                    }.setNegativeButton("Закрыть", null).show()
+            }
+        }
+        styleButton(logButton, 0xFF26374B.toInt(), 0xFFFFFFFF.toInt(), 12)
+        controlsPanel.addView(logButton, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(7) })
         // Keep the preview fixed; only the controls column scrolls on short screens.
         controlsScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -1126,12 +1143,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun beginScreenStream(projectionData: Intent) {
+        StreamDiagnostics.reset(applicationContext)
+        StreamDiagnostics.log(applicationContext, "Projection permission granted")
         streamRoomCode = UUID.randomUUID().toString().replace("-", "").take(12).uppercase(Locale.US)
         try {
-            ContextCompat.startForegroundService(this, Intent(this, StreamForegroundService::class.java))
+            val ready = object : android.os.ResultReceiver(Handler(Looper.getMainLooper())) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                    if (resultCode == 1 && !isFinishing && !isDestroyed) startStreamAfterService(projectionData)
+                }
+            }
+            streamButton.isEnabled = false
+            streamButton.text = "ПОДКЛЮЧАЮ…"
+            ContextCompat.startForegroundService(this, Intent(this, StreamForegroundService::class.java).putExtra("ready", ready))
+        } catch (e: Exception) {
+            StreamDiagnostics.error(applicationContext, e)
+            stopScreenStream("Ошибка запуска службы: " + e.message)
+        }
+    }
+
+    private fun startStreamAfterService(projectionData: Intent) {
+        try {
+            StreamDiagnostics.log(applicationContext, "Starting WebRTC")
             screenStreamer = WebRtcScreenStreamer(
                 this, projectionData, streamServerUrl, streamRoomCode,
-                onStatus = { message -> runOnUiThread { status.text = message } },
+                onStatus = { message -> StreamDiagnostics.log(applicationContext, message); runOnUiThread { status.text = message } },
                 onConnected = {
                     runOnUiThread {
                         streamingActive = true
@@ -1144,6 +1179,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 },
                 onError = { message ->
+                    StreamDiagnostics.log(applicationContext, message)
                     runOnUiThread {
                         status.text = message
                         stopScreenStream(message)
@@ -1159,6 +1195,7 @@ class MainActivity : AppCompatActivity() {
             status.text = "КОД $streamRoomCode • открой на ПК http://localhost:8765"
             Toast.makeText(this, "Код $streamRoomCode скопирован. На ПК открой http://localhost:8765", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
+            StreamDiagnostics.error(applicationContext, e)
             status.text = "Ошибка запуска трансляции: " + (e.localizedMessage ?: "неизвестно")
             stopScreenStream()
         }
