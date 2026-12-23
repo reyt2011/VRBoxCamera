@@ -156,7 +156,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         cameraSurface = surface
         val executor: Executor = ContextCompat.getMainExecutor(context)
         request.setTransformationInfoListener(executor) { info ->
-            rotationDegrees = info.rotationDegrees
+            rotationDegrees = (info.rotationDegrees - 90 + 360) % 360
             requestRender()
         }
         request.provideSurface(surface, executor) {
