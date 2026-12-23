@@ -104,7 +104,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glUniformMatrix4fv(matrixHandle, 1, false, textureMatrix, 0)
 
         val targetAspect = (viewWidth / 2f) / viewHeight
-        // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.\n        val sourceAspect = bufferHeight.toFloat() / bufferWidth.toFloat()
+        // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
+        val sourceAspect = bufferHeight.toFloat() / bufferWidth.toFloat()
         val cropX: Float
         val cropY: Float
         if (targetAspect > sourceAspect) {
