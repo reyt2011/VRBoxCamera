@@ -30,6 +30,10 @@ class StreamForegroundService : Service() {
         } else {
             startForeground(4102, notification)
         }
+        StreamDiagnostics.log(this, "Foreground service started")
+        @Suppress("DEPRECATION")
+        val receiver = intent?.getParcelableExtra<android.os.ResultReceiver>("ready")
+        receiver?.send(1, null)
         return START_NOT_STICKY
     }
 
