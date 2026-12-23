@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var countdownTimer: CountDownTimer? = null
     private var frontCamera = false
     private var selectedCameraId: String? = null
+    private var selectedPhysicalCameraId: String? = null
     private var qualityIndex = 1 // Start at 720p to reduce recording load on mid-range phones.
     private var countdownSeconds = 3
     private var lastTapAt = 0L
@@ -288,6 +289,10 @@ class MainActivity : AppCompatActivity() {
                             .build()
                     )
                 val videoBuilder = VideoCapture.Builder(recorder)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && selectedPhysicalCameraId != null) {
+                    Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(selectedPhysicalCameraId!!)
+                    Camera2Interop.Extender(videoBuilder).setPhysicalCameraId(selectedPhysicalCameraId!!)
+                }
                 val capture = videoBuilder.build()
                 // One CameraX stream feeds an OpenGL renderer that draws it for both VR eyes.
                 val single = previewBuilder.build().also {
@@ -321,66 +326,70 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleWideMode() { showCameraPicker() }
 
+    private data class CameraOption(
+        val logicalId: String,
+        val physicalId: String?,
+        val label: String
+    )
+
     private fun showCameraPicker() {
         val provider = cameraProvider ?: return
         try {
             val manager = getSystemService(CAMERA_SERVICE) as CameraManager
-            val exposed = provider.availableCameraInfos.mapNotNull { info ->
-                try {
-                    val id = Camera2CameraInfo.from(info).cameraId
-                    val c = manager.getCameraCharacteristics(id)
-                    val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
-                        CameraCharacteristics.LENS_FACING_BACK -> "Задняя"
-                        CameraCharacteristics.LENS_FACING_FRONT -> "Передняя"
-                        else -> "Другая"
-                    }
-                    val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                        ?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "фокус неизвестен"
-                    id to "$facing • камера $id • $focal"
-                } catch (_: Exception) { null }
-            }.distinctBy { it.first }
+            val options = mutableListOf<CameraOption>()
+            val availableLogicalIds = provider.availableCameraInfos.mapNotNull {
+                try { Camera2CameraInfo.from(it).cameraId } catch (_: Exception) { null }
+            }.toSet()
 
-            val physical = mutableListOf<String>()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                for (id in manager.cameraIdList) {
-                    val c = manager.getCameraCharacteristics(id)
+            for (id in manager.cameraIdList) {
+                val c = manager.getCameraCharacteristics(id)
+                if (id !in availableLogicalIds) continue
+                val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
+                    CameraCharacteristics.LENS_FACING_BACK -> "Задняя"
+                    CameraCharacteristics.LENS_FACING_FRONT -> "Передняя"
+                    else -> "Другая"
+                }
+                val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "фокус неизвестен"
+                options += CameraOption(id, null, "$facing • камера $id • $focal")
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     for (pid in c.physicalCameraIds) {
                         val pc = manager.getCameraCharacteristics(pid)
-                        val focal = pc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        val pf = pc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                             ?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "фокус неизвестен"
-                        physical += "Модуль $pid • $focal (логическая камера $id)"
+                        options += CameraOption(id, pid, "↳ Физический объектив $pid • $pf")
                     }
                 }
             }
 
-            val labels = mutableListOf("Авто • основная задняя камера")
-            labels += exposed.map { it.second }
-            labels += physical.map { "ℹ $it — системный модуль, не отдельный CameraX ID" }
-            val selectedIndex = if (selectedCameraId == null) 0 else
-                exposed.indexOfFirst { it.first == selectedCameraId }.let { if (it >= 0) it + 1 else 0 }
+            val labels = listOf("Авто • основная задняя камера") + options.map { it.label }
+            val selectedIndex = options.indexOfFirst {
+                it.logicalId == selectedCameraId && it.physicalId == selectedPhysicalCameraId
+            }.let { if (it >= 0) it + 1 else 0 }
 
             androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Камеры телефона")
+                .setTitle("Доступные камеры и объективы")
                 .setSingleChoiceItems(labels.toTypedArray(), selectedIndex) { dialog, which ->
                     if (which == 0) {
                         selectedCameraId = null
+                        selectedPhysicalCameraId = null
                         frontCamera = false
                         zoomButton.text = "ОБЪЕКТИВЫ"
-                        dialog.dismiss()
-                        startCamera()
-                    } else if (which <= exposed.size) {
-                        selectedCameraId = exposed[which - 1].first
-                        frontCamera = false
-                        zoomButton.text = "КАМЕРА $selectedCameraId"
-                        dialog.dismiss()
-                        startCamera()
                     } else {
-                        Toast.makeText(this, "Модуль входит в логическую камеру. Его прямой выбор требует отдельного Camera2-пайплайна.", Toast.LENGTH_LONG).show()
+                        val choice = options[which - 1]
+                        selectedCameraId = choice.logicalId
+                        selectedPhysicalCameraId = choice.physicalId
+                        frontCamera = false
+                        zoomButton.text = if (choice.physicalId == null) "КАМЕРА ${choice.logicalId}"
+                            else "ОБЪЕКТИВ ${choice.physicalId}"
                     }
+                    dialog.dismiss()
+                    startCamera()
                 }
                 .setNegativeButton("Закрыть", null)
                 .show()
-            status.text = "Отдельных камер: ${exposed.size}; физических модулей: ${physical.size}"
+            status.text = "Найдено вариантов объективов: ${options.size}"
         } catch (e: Exception) {
             status.text = "Ошибка списка камер: ${e.localizedMessage}"
         }
