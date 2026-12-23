@@ -456,7 +456,7 @@ class MainActivity : AppCompatActivity() {
                 val focals = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                 val apertures = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
                 val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
-                val capNames = caps.mapNotNull { cap ->
+                val capNames = caps.map { cap ->
                     when (cap) {
                         CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE -> "BACKWARD_COMPATIBLE"
                         CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR -> "MANUAL_SENSOR"
