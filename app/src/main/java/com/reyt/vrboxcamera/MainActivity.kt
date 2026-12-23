@@ -478,11 +478,13 @@ class MainActivity : AppCompatActivity() {
                     val c = manager.getCameraCharacteristics(id)
                     val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                         ?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "фокус неизвестен"
+                    val focalValue = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: 99f
                     val hint = when {
-                        (c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: 99f) < 1.8f -> " • возможно ширик"
-                        else -> ""
+                        focalValue < 1.8f -> " • КАНДИДАТ: УЛЬТРАШИРИК"
+                        focalValue < 3.8f -> " • широкий/доп. объектив — сравни угол"
+                        else -> " • вероятно основная камера"
                     }
-                    options += CameraOption(id, null, "Скрытая Camera2 • ID $id • $focal$hint")
+                    options += CameraOption(id, null, "Camera2 ID $id • $focal$hint")
                 } catch (_: Exception) {}
             }
 
