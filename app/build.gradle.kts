@@ -40,4 +40,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("androidx.camera:camera-video:$camerax")
+    implementation("io.github.webrtc-sdk:android:125.6422.07")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
