@@ -581,11 +581,18 @@ class MainActivity : AppCompatActivity() {
         val manager = getSystemService(CAMERA_SERVICE) as CameraManager
         val handler = Handler(Looper.getMainLooper())
         val results = mutableListOf<String>()
-        Toast.makeText(this, "Проверяю ${ids.size} скрытые камеры… до 20 секунд", Toast.LENGTH_LONG).show()
+        // Release CameraX preview/recording first: many phones cannot open another
+        // camera device while the app's normal rear camera is still bound.
+        cameraProvider?.unbindAll()
+        boundCamera = null
+        videoCapture = null
+        Toast.makeText(this, "Освобождаю основную камеру и проверяю ${ids.size} скрытых ID…", Toast.LENGTH_LONG).show()
         var index = 0
 
         fun nextCamera() {
             if (index >= ids.size) {
+                // Restore the normal VR preview after the diagnostic pass.
+                startCamera()
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle("Результат проверки скрытых камер")
                     .setMessage(results.joinToString("\\n\\n") + "\\n\\n«КАДР ПОЛУЧЕН» означает, что камера реально выдала изображение.")
