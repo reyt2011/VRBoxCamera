@@ -69,7 +69,14 @@ class WebRtcScreenStreamer(
                 }
             })
             capturer!!.initialize(textureHelper, context, videoSource!!.capturerObserver)
-            capturer!!.startCapture(1280, 720, 20)
+            // Preserve the phone's actual landscape aspect ratio instead of squeezing it into 16:9.
+            val metrics = context.resources.displayMetrics
+            val screenWidth = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(2)
+            val screenHeight = minOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(2)
+            val scale = minOf(1f, 1280f / screenWidth.toFloat())
+            val captureWidth = ((screenWidth * scale).toInt() / 2) * 2
+            val captureHeight = ((screenHeight * scale).toInt() / 2) * 2
+            capturer!!.startCapture(captureWidth.coerceAtLeast(2), captureHeight.coerceAtLeast(2), 20)
             videoTrack = factory!!.createVideoTrack("vrbox-screen", videoSource)
 
             val iceServers = listOf(
