@@ -30,6 +30,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     private var texCoordHandle = 0
     private var matrixHandle = 0
     private var cropHandle = 0
+    private var aspectHandle = 0
     private var viewWidth = 1
     private var viewHeight = 1
     private var bufferWidth = 1
@@ -67,6 +68,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         texCoordHandle = GLES20.glGetAttribLocation(program, "aTexCoord")
         matrixHandle = GLES20.glGetUniformLocation(program, "uTexMatrix")
         cropHandle = GLES20.glGetUniformLocation(program, "uCrop")
+        aspectHandle = GLES20.glGetUniformLocation(program, "uAspect")
 
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
@@ -118,6 +120,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             cropY = 1f
         }
         GLES20.glUniform2f(cropHandle, cropX, cropY)
+        GLES20.glUniform1f(aspectHandle, targetAspect)
 
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(positionHandle)
@@ -209,10 +212,12 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             precision mediump float;
             uniform samplerExternalOES sTexture;
             uniform vec2 uCrop;
+            uniform float uAspect;
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
-                float radius = length(vPosition);
+                // Correct clip-space X for each half-screen aspect so both lens masks stay circular.
+                float radius = length(vec2(vPosition.x * uAspect, vPosition.y));
                 if (radius > 0.96) {
                     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                 } else {
