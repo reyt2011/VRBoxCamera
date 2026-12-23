@@ -214,15 +214,18 @@ class MainActivity : AppCompatActivity() {
         controlsPanel.addView(countdownSeek, LinearLayout.LayoutParams(-1, dp(40)))
 
         status = TextView(this).apply {
-            text = "КАМЕРА ГОТОВА"
-            textSize = 10f
-            setTextColor(0xFFB5C2D6.toInt())
+            text = "⌕  ДИАГНОСТИКА КАМЕРЫ"
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(4))
+            background = rounded(0xFF1769AA.toInt(), 10)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            isClickable = true
+            isFocusable = true
         }
         status.setOnClickListener { showCameraDiagnostics() }
-        status.setOnLongClickListener { showCameraDiagnostics(); true }
-        controlsPanel.addView(status, LinearLayout.LayoutParams(-1, 0, 1f))
+        controlsPanel.addView(status, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
 
         recordButton = Button(this).apply {
             text = "●  ЗАПИСЬ"
