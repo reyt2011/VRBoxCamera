@@ -435,36 +435,93 @@ class MainActivity : AppCompatActivity() {
         val lines = mutableListOf<String>()
         try {
             val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val cameraXIds = cameraProvider?.availableCameraInfos?.mapNotNull {
+                try { Camera2CameraInfo.from(it).cameraId } catch (_: Exception) { null }
+            }?.toSet() ?: emptySet()
+
+            lines += "УСТРОЙСТВО: ${Build.MANUFACTURER} ${Build.MODEL}"
+            lines += "Android API: ${Build.VERSION.SDK_INT}"
+            lines += "CameraX доступные ID: ${if (cameraXIds.isEmpty()) "нет данных" else cameraXIds.joinToString()}"
+            lines += "Camera2 всего ID: ${manager.cameraIdList.size}"
+            lines += ""
+
             for (id in manager.cameraIdList) {
                 val c = manager.getCameraCharacteristics(id)
-                val facing = if (c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) "задняя" else "передняя/иная"
-                val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "неизвестно"
-                lines += "Камера $id ($facing)\nФокус: $focal"
+                val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
+                    CameraCharacteristics.LENS_FACING_BACK -> "ЗАДНЯЯ"
+                    CameraCharacteristics.LENS_FACING_FRONT -> "ПЕРЕДНЯЯ"
+                    CameraCharacteristics.LENS_FACING_EXTERNAL -> "ВНЕШНЯЯ"
+                    else -> "НЕИЗВЕСТНАЯ"
+                }
+                val focals = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                val apertures = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
+                val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+                val capNames = caps.mapNotNull { cap ->
+                    when (cap) {
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE -> "BACKWARD_COMPATIBLE"
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR -> "MANUAL_SENSOR"
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW -> "RAW"
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA -> "LOGICAL_MULTI_CAMERA"
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT -> "DEPTH"
+                        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO -> "HIGH_SPEED_VIDEO"
+                        else -> "CAP_$cap"
+                    }
+                }
+                val hardware = when (c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+                    else -> "UNKNOWN"
+                }
+                val physicalIds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) c.physicalCameraIds else emptySet()
+                lines += "========== CAMERA ID $id =========="
+                lines += "Направление: $facing"
+                lines += "CameraX доступна: ${if (id in cameraXIds) "ДА" else "НЕТ"}"
+                lines += "Уровень Camera2: $hardware"
+                lines += "Фокусное расстояние: ${focals?.joinToString { "%.3f мм".format(Locale.US, it) } ?: "не сообщается"}"
+                lines += "Диафрагма: ${apertures?.joinToString() ?: "нет данных"}"
+                lines += "Возможности: ${if (capNames.isEmpty()) "нет данных" else capNames.joinToString()}"
+                lines += "Физические ID: ${if (physicalIds.isEmpty()) "НЕ ПЕРЕДАНЫ" else physicalIds.joinToString()}"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val physical = c.physicalCameraIds
-                    lines += "Физические ID: " + if (physical.isEmpty()) "нет" else physical.joinToString()
-                    val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
-                    val logical = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)
-                    lines += "Logical multi-camera: " + if (logical) "да" else "нет"
-                    for (pid in physical) {
-                        val pc = manager.getCameraCharacteristics(pid)
-                        val pf = pc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "нет данных"
-                        lines += "  ↳ $pid: $pf"
+                    for (pid in physicalIds) {
+                        try {
+                            val pc = manager.getCameraCharacteristics(pid)
+                            val pf = pc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                            val pa = pc.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)
+                            lines += "  -- PHYSICAL $pid --"
+                            lines += "  Фокус: ${pf?.joinToString { "%.3f мм".format(Locale.US, it) } ?: "нет данных"}"
+                            lines += "  Диафрагма: ${pa?.joinToString() ?: "нет данных"}"
+                            lines += "  CameraX parent: $id"
+                        } catch (e: Exception) {
+                            lines += "  Ошибка чтения physical $pid: ${e.message}"
+                        }
                     }
                 }
                 lines += ""
             }
         } catch (e: Exception) {
-            lines += "Ошибка чтения Camera2: ${e.localizedMessage}"
+            lines += "ОШИБКА CAMERA2: ${e.localizedMessage}"
         }
+
         val zoom = boundCamera?.cameraInfo?.zoomState?.value
         lines += "CameraX zoom: " + (zoom?.let { "min=${it.minZoomRatio}x, max=${it.maxZoomRatio}x, текущий=${it.zoomRatio}x" } ?: "нет данных")
-        lines += "Запрошенный режим: " + if (wideMode) "0.6x" else "1.0x"
-        lines += "Выбранный физический объектив: " + (activeWideTarget?.let { "${it.logicalCameraId} / ${it.physicalCameraId ?: "отдельная камера"} / ${it.focalLength} мм" } ?: "логический CameraX")
+        lines += "Выбранный logical ID: ${selectedCameraId ?: "авто"}"
+        lines += "Выбранный physical ID: ${selectedPhysicalCameraId ?: "нет"}"
+        lines += ""
+        lines += "Скопируй этот отчёт и отправь его сюда."
+
+        val report = lines.joinToString("\n")
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Диагностика камер")
-            .setMessage(lines.joinToString("\n"))
-            .setPositiveButton("Закрыть", null)
+            .setTitle("Диагностика Camera2")
+            .setMessage(report)
+            .setPositiveButton("Копировать отчёт") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VRBoxCamera diagnostics", report))
+                Toast.makeText(this, "Отчёт скопирован. Вставь его в чат.", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Закрыть", null)
             .show()
     }
 
