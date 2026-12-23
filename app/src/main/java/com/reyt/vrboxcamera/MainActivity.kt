@@ -75,6 +75,9 @@ class MainActivity : AppCompatActivity() {
     private var selectedCameraId: String? = null
     private var selectedPhysicalCameraId: String? = null
     private var discoveredHiddenCameraIds: List<String> = emptyList()
+    private var camera2PreviewDevice: CameraDevice? = null
+    private var camera2PreviewSession: CameraCaptureSession? = null
+    private var usingDirectCamera2 = false
     private var qualityIndex = 1 // Start at 720p to reduce recording load on mid-range phones.
     private var countdownSeconds = 3
     private var lastTapAt = 0L
@@ -287,6 +290,14 @@ class MainActivity : AppCompatActivity() {
                 cameraProvider = provider
                 provider.unbindAll()
                 val chosenId = selectedCameraId
+                val availableIds = provider.availableCameraInfos.mapNotNull {
+                    try { Camera2CameraInfo.from(it).cameraId } catch (_: Exception) { null }
+                }.toSet()
+                if (chosenId != null && chosenId !in availableIds) {
+                    startDirectCamera2Preview(chosenId)
+                    return@addListener
+                }
+                usingDirectCamera2 = false
                 val selector = if (chosenId != null) {
                     CameraSelector.Builder().addCameraFilter { infos ->
                         infos.filter { info ->
@@ -346,6 +357,71 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleWideMode() { showCameraPicker() }
 
+    private fun closeDirectCamera2Preview() {
+        try { camera2PreviewSession?.close() } catch (_: Exception) {}
+        try { camera2PreviewDevice?.close() } catch (_: Exception) {}
+        camera2PreviewSession = null
+        camera2PreviewDevice = null
+        usingDirectCamera2 = false
+    }
+
+    private fun startDirectCamera2Preview(id: String) {
+        closeDirectCamera2Preview()
+        cameraProvider?.unbindAll()
+        boundCamera = null
+        videoCapture = null
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        status.text = "ЗАПУСК СКРЫТОЙ КАМЕРЫ $id…"
+        try {
+            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            manager.openCamera(id, object : CameraDevice.StateCallback() {
+                override fun onOpened(device: CameraDevice) {
+                    camera2PreviewDevice = device
+                    usingDirectCamera2 = true
+                    stereoPreview.camera2Surface { surface ->
+                        if (camera2PreviewDevice !== device) return@camera2Surface
+                        try {
+                            device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                                override fun onConfigured(session: CameraCaptureSession) {
+                                    if (camera2PreviewDevice !== device) { session.close(); return }
+                                    camera2PreviewSession = session
+                                    try {
+                                        val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                            addTarget(surface)
+                                            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                                        }.build()
+                                        session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
+                                        status.text = "КАМЕРА $id • ПРЯМОЙ CAMERA2 PREVIEW"
+                                    } catch (e: Exception) {
+                                        status.text = "Ошибка потока ID $id: ${e.localizedMessage}"
+                                    }
+                                }
+                                override fun onConfigureFailed(session: CameraCaptureSession) {
+                                    status.text = "Прошивка отклонила preview ID $id"
+                                    session.close()
+                                }
+                            }, Handler(Looper.getMainLooper()))
+                        } catch (e: Exception) {
+                            status.text = "Ошибка запуска ID $id: ${e.localizedMessage}"
+                        }
+                    }
+                }
+                override fun onDisconnected(device: CameraDevice) {
+                    device.close()
+                    if (camera2PreviewDevice === device) closeDirectCamera2Preview()
+                    status.text = "Камера $id отключена"
+                }
+                override fun onError(device: CameraDevice, error: Int) {
+                    device.close()
+                    if (camera2PreviewDevice === device) closeDirectCamera2Preview()
+                    status.text = "Ошибка Camera2 ID $id: $error"
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (e: Exception) {
+            status.text = "Не удалось открыть ID $id: ${e.localizedMessage}"
+        }
+    }
+
     private data class CameraOption(
         val logicalId: String,
         val physicalId: String?,
@@ -383,6 +459,31 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            // Add Xiaomi/vendor camera IDs that are queryable but omitted from cameraIdList.
+            val listedIds = manager.cameraIdList.toSet()
+            val hidden = mutableListOf<String>()
+            for (n in 0..31) {
+                val id = n.toString()
+                if (id in listedIds) continue
+                try {
+                    manager.getCameraCharacteristics(id)
+                    hidden += id
+                } catch (_: Exception) {}
+            }
+            discoveredHiddenCameraIds = hidden
+            for (id in hidden) {
+                try {
+                    val c = manager.getCameraCharacteristics(id)
+                    val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.joinToString { "%.2f мм".format(Locale.US, it) } ?: "фокус неизвестен"
+                    val hint = when {
+                        (c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: 99f) < 1.8f -> " • возможно ширик"
+                        else -> ""
+                    }
+                    options += CameraOption(id, null, "Скрытая Camera2 • ID $id • $focal$hint")
+                } catch (_: Exception) {}
+            }
+
             val labels = listOf("Авто • основная задняя камера") + options.map { it.label }
             val selectedIndex = options.indexOfFirst {
                 it.logicalId == selectedCameraId && it.physicalId == selectedPhysicalCameraId
@@ -405,6 +506,7 @@ class MainActivity : AppCompatActivity() {
                             else "ОБЪЕКТИВ ${choice.physicalId}"
                     }
                     dialog.dismiss()
+                    closeDirectCamera2Preview()
                     startCamera()
                 }
                 .setNegativeButton("Закрыть", null)
@@ -793,6 +895,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        closeDirectCamera2Preview()
         if (::stereoPreview.isInitialized) stereoPreview.onPause()
         super.onPause()
     }
@@ -800,6 +903,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         countdownTimer?.cancel()
         recording?.stop()
+        closeDirectCamera2Preview()
         cameraProvider?.unbindAll()
         super.onDestroy()
     }
