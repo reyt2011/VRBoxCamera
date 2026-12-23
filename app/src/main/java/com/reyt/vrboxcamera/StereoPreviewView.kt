@@ -112,7 +112,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
 
         val targetAspect = (viewWidth / 2f) / viewHeight
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
-        val sourceAspect = bufferHeight.toFloat() / bufferWidth.toFloat()
+        val rotated = rotationDegrees % 180 != 0
+        val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
         val cropX: Float
         val cropY: Float
         if (targetAspect > sourceAspect) {
@@ -240,6 +241,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
                     float c = cos(uRotation);
                     float s = sin(uRotation);
                     vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
+                    // Correct the unintended horizontal mirror while preserving rotation.
+                    rotated.x = -rotated.x;
                     vec2 uv = rotated * uCrop + 0.5;
                     gl_FragColor = texture2D(sTexture, uv);
                 }
