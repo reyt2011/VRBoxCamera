@@ -1,0 +1,9 @@
+{
+  "name": "vrboxcamera-pc-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local WebRTC signaling server for VRBoxCamera",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "8.18.0" }
+}
