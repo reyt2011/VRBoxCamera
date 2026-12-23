@@ -10,7 +10,14 @@ function sendState(message) { if (win && !win.isDestroyed()) win.webContents.sen
 function startServer() {
   const node = process.execPath;
   const serverPath = path.join(root, "server.js");
-  serverProc = spawn(node, [serverPath], { cwd: root, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+  // app.asar is a virtual archive, not a real working directory on Windows.
+  // Use the physical resources directory as cwd in packaged builds.
+  const serverCwd = app.isPackaged ? process.resourcesPath : root;
+  serverProc = spawn(node, [serverPath], { cwd: serverCwd, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+  serverProc.on("error", e => {
+    serverReady = false;
+    sendState("Не удалось запустить локальный сервер: " + e.message);
+  });
   serverProc.stdout.on("data", d => { const s=d.toString(); if(s.includes("запущен")) {serverReady=true;sendState("Локальный сервер запущен");} });
   serverProc.stderr.on("data", d => sendState(d.toString().trim()));
   serverProc.on("exit", c => {serverReady=false;sendState("Сервер остановлен ("+c+")");});
