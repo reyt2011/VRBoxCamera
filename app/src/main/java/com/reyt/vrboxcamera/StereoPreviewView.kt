@@ -149,10 +149,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             queueEvent {
                 cameraSurface?.release()
                 cameraSurface = null
-                cameraTexture?.setOnFrameAvailableListener(null)
-                cameraTexture?.release()
-                cameraTexture = null
-                pendingRequest = null
+                attachPendingSurface()
             }
         }
     }
