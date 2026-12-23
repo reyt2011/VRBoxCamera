@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, clipboard } = require("electron");
 const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
+const QRCode = require("qrcode");
 const http = require("http");
 let win, serverProc, tunnelProc, tunnelUrl = "", serverReady = false;
 const root = path.join(__dirname, "..");
@@ -33,6 +34,7 @@ function createWindow(){
  win.webContents.once("did-finish-load",()=>{sendState("Запускаем сервер…");startServer();setTimeout(startTunnel,1400);});
 }
 ipcMain.handle("copy-url",(_,v)=>{clipboard.writeText(String(v||""));return true;});
+ipcMain.handle("make-qr",(_,v)=>QRCode.toDataURL(String(v||""),{width:180,margin:1}));
 app.whenReady().then(createWindow);
 app.on("window-all-closed",()=>{if(serverProc)serverProc.kill();if(tunnelProc)tunnelProc.kill();if(process.platform!=="darwin")app.quit();});
 app.on("before-quit",()=>{if(serverProc)serverProc.kill();if(tunnelProc)tunnelProc.kill();});
