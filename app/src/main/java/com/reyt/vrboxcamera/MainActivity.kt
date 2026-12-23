@@ -541,6 +541,7 @@ class MainActivity : AppCompatActivity() {
                         recorder.start()
                         camera2RecordingActive = true
                         recordingActive = true
+                        recordDot.visibility = View.VISIBLE
                         controlsScroll.visibility = View.GONE
                         stopButton.visibility = View.GONE
                         recordButton.isEnabled = true
@@ -586,8 +587,9 @@ class MainActivity : AppCompatActivity() {
         }
         camera2RecordingActive = false
         recordingActive = false
+        if (::recordDot.isInitialized) recordDot.visibility = View.GONE
         stopButton.visibility = View.GONE
-        controlsScroll.visibility = View.VISIBLE
+        if (!streamingActive) controlsScroll.visibility = View.VISIBLE
         recordButton.isEnabled = true
         recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
     }
@@ -1066,7 +1068,7 @@ class MainActivity : AppCompatActivity() {
                     recordingActive = false
                     recordDot.visibility = View.GONE
                     stopButton.visibility = View.GONE
-                    controlsScroll.visibility = View.VISIBLE
+                    if (!streamingActive) controlsScroll.visibility = View.VISIBLE
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
                     if (!event.hasError() && legacyFile != null) {
