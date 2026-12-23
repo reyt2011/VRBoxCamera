@@ -10,7 +10,7 @@ function sendState(message) { if (win && !win.isDestroyed()) win.webContents.sen
 function startServer() {
   const node = process.execPath;
   const serverPath = path.join(root, "server.js");
-  serverProc = spawn(node, [serverPath], { cwd: root, windowsHide: true });
+  serverProc = spawn(node, [serverPath], { cwd: root, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
   serverProc.stdout.on("data", d => { const s=d.toString(); if(s.includes("запущен")) {serverReady=true;sendState("Локальный сервер запущен");} });
   serverProc.stderr.on("data", d => sendState(d.toString().trim()));
   serverProc.on("exit", c => {serverReady=false;sendState("Сервер остановлен ("+c+")");});
