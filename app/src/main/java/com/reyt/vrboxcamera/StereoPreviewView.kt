@@ -114,16 +114,18 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
         val rotated = rotationDegrees % 180 != 0
         val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
-        val cropX: Float
-        val cropY: Float
+        // FIT (not FILL): preserve the camera frame's aspect ratio.
+        // Empty areas are rendered black instead of squeezing/cropping 16:9 into each eye.
+        val fitX: Float
+        val fitY: Float
         if (targetAspect > sourceAspect) {
-            cropX = 1f
-            cropY = sourceAspect / targetAspect
+            fitX = 1f
+            fitY = sourceAspect / targetAspect
         } else {
-            cropX = targetAspect / sourceAspect
-            cropY = 1f
+            fitX = targetAspect / sourceAspect
+            fitY = 1f
         }
-        GLES20.glUniform2f(cropHandle, cropX, cropY)
+        GLES20.glUniform2f(cropHandle, fitX, fitY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         GLES20.glUniform1f(rotationHandle, Math.toRadians(rotationDegrees.toDouble()).toFloat())
 
@@ -237,14 +239,22 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
                 if (radius > 0.96) {
                     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
                 } else {
-                    vec2 centered = vTexCoord - 0.5;
+                    // Use the eye-local coordinates to letterbox/pillarbox the image
+                    // without changing its original proportions.
+                    vec2 centered = vPosition;
                     float c = cos(uRotation);
                     float s = sin(uRotation);
                     vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
                     // Correct the unintended horizontal mirror while preserving rotation.
                     rotated.x = -rotated.x;
-                    vec2 uv = rotated * uCrop + 0.5;
-                    gl_FragColor = texture2D(sTexture, uv);
+                    if (abs(rotated.x) > uCrop.x || abs(rotated.y) > uCrop.y) {
+                        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+                    } else {
+                        vec2 samplePoint = rotated / max(uCrop, vec2(0.001));
+                        vec2 uv = samplePoint * 0.5 + 0.5;
+                        // Apply the camera SurfaceTexture transform to normalized UV coordinates.
+                        gl_FragColor = texture2D(sTexture, uv);
+                    }
                 }
             }
         """
