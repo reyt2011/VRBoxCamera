@@ -58,7 +58,6 @@ class MainActivity : AppCompatActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
     private var wideMode = false
-    private var widePhysicalCameraId: String? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private var countdownTimer: CountDownTimer? = null
@@ -264,22 +263,26 @@ class MainActivity : AppCompatActivity() {
                 val provider = future.get()
                 cameraProvider = provider
                 provider.unbindAll()
-                val selector = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val baseSelector = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val wideCameraId = if (wideMode && !frontCamera) findSeparateUltraWideCameraId(provider) else null
+                val selector = if (wideCameraId != null) {
+                    CameraSelector.Builder().addCameraFilter { infos ->
+                        infos.filter { info ->
+                            try { Camera2CameraInfo.from(info).cameraId == wideCameraId }
+                            catch (_: Exception) { false }
+                        }
+                    }.build()
+                } else baseSelector
+                if (wideMode && wideCameraId == null) {
+                    wideMode = false
+                    Toast.makeText(this, "Отдельная ультраширокая камера не найдена на этом устройстве", Toast.LENGTH_LONG).show()
+                }
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(qualities[qualityIndex]))
                     .build()
 
-                // Select the physical ultra-wide lens for BOTH preview and recorded video.
-                // CameraX requires all bound use cases to use the same physical camera ID.
-                widePhysicalCameraId = if (wideMode) findUltraWidePhysicalCameraId(provider, selector) else null
                 val previewBuilder = Preview.Builder()
                 val videoBuilder = VideoCapture.Builder(recorder)
-                widePhysicalCameraId?.let { physicalId ->
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(physicalId)
-                        Camera2Interop.Extender(videoBuilder).setPhysicalCameraId(physicalId)
-                    }
-                }
                 val capture = videoBuilder.build()
                 // One CameraX stream feeds an OpenGL renderer that draws it for both VR eyes.
                 val single = previewBuilder.build().also {
@@ -287,15 +290,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 boundCamera = provider.bindToLifecycle(this, selector, single, capture)
                 videoCapture = capture
-                if (wideMode && widePhysicalCameraId == null) {
-                    val minZoom = boundCamera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1f
-                    if (minZoom <= 0.6f) {
-                        boundCamera?.cameraControl?.setZoomRatio(0.6f)
-                    } else {
-                        wideMode = false
-                        Toast.makeText(this, "Телефон не открыл ультраширокую камеру через CameraX", Toast.LENGTH_LONG).show()
-                    }
-                }
                 zoomButton.text = if (wideMode) "0.6x" else "1.0x"
                 status.text = if (wideMode) "ШИРОКИЙ УГОЛ • 0.6x" else "VR СТЕРЕО ГОТОВО • ${qualityNames[qualityIndex]}"
             } catch (e: Exception) {
@@ -312,39 +306,20 @@ class MainActivity : AppCompatActivity() {
         startCamera()
     }
 
-    private fun findUltraWidePhysicalCameraId(
-        provider: ProcessCameraProvider,
-        selector: CameraSelector
-    ): String? {
+    private fun findSeparateUltraWideCameraId(provider: ProcessCameraProvider): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
         return try {
-            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
-            val logicalInfo = provider.availableCameraInfos.firstOrNull { info ->
+            val backCameras = provider.availableCameraInfos.mapNotNull { info ->
                 try {
-                    val facing = Camera2CameraInfo.from(info)
-                        .getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
-                    facing == CameraCharacteristics.LENS_FACING_BACK
-                } catch (_: Exception) { false }
-            } ?: return null
-            val logicalId = Camera2CameraInfo.from(logicalInfo).cameraId
-            val logicalChars = manager.getCameraCharacteristics(logicalId)
-            val mainFocal = logicalChars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                ?.minOrNull() ?: Float.MAX_VALUE
-            logicalChars.physicalCameraIds
-                .mapNotNull { id ->
-                    val chars = manager.getCameraCharacteristics(id)
-                    val facing = chars.get(CameraCharacteristics.LENS_FACING)
-                    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                        ?.minOrNull()
-                    if (facing == CameraCharacteristics.LENS_FACING_BACK && focal != null && focal < mainFocal * 0.8f) {
-                        id to focal
-                    } else null
-                }
-                .minByOrNull { it.second }
-                ?.first
-        } catch (_: Exception) {
-            null
-        }
+                    val cameraInfo = Camera2CameraInfo.from(info)
+                    val facing = cameraInfo.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
+                    val focal = cameraInfo.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()
+                    if (facing == CameraCharacteristics.LENS_FACING_BACK && focal != null) Pair(cameraInfo.cameraId, focal) else null
+                } catch (_: Exception) { null }
+            }
+            val mainFocal = backCameras.maxOfOrNull { it.second } ?: return null
+            backCameras.filter { it.second < mainFocal * 0.8f }.minByOrNull { it.second }?.first
+        } catch (_: Exception) { null }
     }
 
     private fun beginCountdown() {
