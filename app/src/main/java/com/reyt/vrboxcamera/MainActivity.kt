@@ -1,6 +1,9 @@
 package com.reyt.vrboxcamera
 
 import android.Manifest
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.CountDownTimer
@@ -15,6 +18,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Camera
 import androidx.camera.core.Preview
@@ -46,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
     private var wideMode = false
+    private var widePhysicalCameraId: String? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private var countdownTimer: CountDownTimer? = null
@@ -198,16 +204,36 @@ class MainActivity : AppCompatActivity() {
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(qualities[qualityIndex]))
                     .build()
-                val capture = VideoCapture.withOutput(recorder)
+
+                // Select the physical ultra-wide lens for BOTH preview and recorded video.
+                // CameraX requires all bound use cases to use the same physical camera ID.
+                widePhysicalCameraId = if (wideMode) findUltraWidePhysicalCameraId(provider, selector) else null
+                val previewBuilder = Preview.Builder()
+                val videoBuilder = VideoCapture.Builder(recorder)
+                widePhysicalCameraId?.let { physicalId ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(physicalId)
+                        Camera2Interop.Extender(videoBuilder).setPhysicalCameraId(physicalId)
+                    }
+                }
+                val capture = videoBuilder.build()
                 // One CameraX stream feeds an OpenGL renderer that draws it for both VR eyes.
-                val single = Preview.Builder().build().also {
+                val single = previewBuilder.build().also {
                     it.setSurfaceProvider(stereoPreview.surfaceProvider)
                 }
                 boundCamera = provider.bindToLifecycle(this, selector, single, capture)
                 videoCapture = capture
-                wideMode = false
-                zoomButton.text = "1.0x"
-                status.text = "VR СТЕРЕО ГОТОВО • ${qualityNames[qualityIndex]}"
+                if (wideMode && widePhysicalCameraId == null) {
+                    val minZoom = boundCamera?.cameraInfo?.zoomState?.value?.minZoomRatio ?: 1f
+                    if (minZoom <= 0.6f) {
+                        boundCamera?.cameraControl?.setZoomRatio(0.6f)
+                    } else {
+                        wideMode = false
+                        Toast.makeText(this, "Телефон не открыл ультраширокую камеру через CameraX", Toast.LENGTH_LONG).show()
+                    }
+                }
+                zoomButton.text = if (wideMode) "0.6x" else "1.0x"
+                status.text = if (wideMode) "ШИРОКИЙ УГОЛ • 0.6x" else "VR СТЕРЕО ГОТОВО • ${qualityNames[qualityIndex]}"
             } catch (e: Exception) {
                 status.text = "Ошибка камеры: ${e.localizedMessage ?: "неизвестно"}"
             }
@@ -216,22 +242,44 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun toggleWideMode() {
-        val camera = boundCamera ?: return
-        val minZoom = camera.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
-        if (!wideMode) {
-            if (minZoom <= 0.6f) {
-                camera.cameraControl.setZoomRatio(0.6f)
-                wideMode = true
-                zoomButton.text = "0.6x"
-                status.text = "ШИРОКИЙ УГОЛ • 0.6x"
-            } else {
-                Toast.makeText(this, "0.6x не предоставляется камерой этого телефона", Toast.LENGTH_LONG).show()
-            }
-        } else {
-            camera.cameraControl.setZoomRatio(1f)
-            wideMode = false
-            zoomButton.text = "1.0x"
-            status.text = "ОБЫЧНЫЙ УГОЛ • 1.0x"
+        if (boundCamera == null) return
+        wideMode = !wideMode
+        status.text = if (wideMode) "Переключаю на ультраширокую камеру…" else "Возвращаю основную камеру…"
+        startCamera()
+    }
+
+    private fun findUltraWidePhysicalCameraId(
+        provider: ProcessCameraProvider,
+        selector: CameraSelector
+    ): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return try {
+            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val logicalInfo = provider.availableCameraInfos.firstOrNull { info ->
+                try {
+                    val facing = Camera2CameraInfo.from(info)
+                        .getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
+                    facing == CameraCharacteristics.LENS_FACING_BACK
+                } catch (_: Exception) { false }
+            } ?: return null
+            val logicalId = Camera2CameraInfo.from(logicalInfo).cameraId
+            val logicalChars = manager.getCameraCharacteristics(logicalId)
+            val mainFocal = logicalChars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.minOrNull() ?: Float.MAX_VALUE
+            logicalChars.physicalCameraIds
+                .mapNotNull { id ->
+                    val chars = manager.getCameraCharacteristics(id)
+                    val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.minOrNull()
+                    if (facing == CameraCharacteristics.LENS_FACING_BACK && focal != null && focal < mainFocal * 0.8f) {
+                        id to focal
+                    } else null
+                }
+                .minByOrNull { it.second }
+                ?.first
+        } catch (_: Exception) {
+            null
         }
     }
 
