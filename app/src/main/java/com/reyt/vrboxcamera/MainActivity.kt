@@ -363,6 +363,7 @@ class MainActivity : AppCompatActivity() {
         camera2PreviewSession = null
         camera2PreviewDevice = null
         usingDirectCamera2 = false
+        if (::stereoPreview.isInitialized) stereoPreview.releaseCamera2Surface()
     }
 
     private fun startDirectCamera2Preview(id: String) {
