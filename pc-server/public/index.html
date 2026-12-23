@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VRBoxCamera — просмотр</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080b12;color:#edf3ff;font:16px system-ui;min-height:100vh;display:grid;place-items:center}
+main{width:min(960px,94vw);background:#151b28;border:1px solid #29364b;border-radius:20px;padding:22px}
+h1{font-size:22px;margin:0 0 8px}p{color:#9eacc2;margin:0 0 18px}
+.row{display:flex;gap:10px;flex-wrap:wrap}input,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #394b66}
+input{background:#0d1420;color:white;flex:1;min-width:170px}button{background:#1769aa;color:white;cursor:pointer}
+video{width:100%;margin-top:18px;background:#000;border-radius:14px;max-height:72vh;object-fit:contain}
+#status{margin-top:12px;color:#8fbfff;min-height:24px}.small{font-size:12px;color:#71829d;margin-top:12px}
+</style></head>
+<body><main>
+<h1>VRBoxCamera • просмотр трансляции</h1>
+<p>Введи код, который показало приложение на телефоне. Оставь эту страницу открытой и демонстрируй её друзьям.</p>
+<div class="row"><input id="room" maxlength="32" placeholder="Код трансляции"><button id="connect">Подключиться</button></div>
+<video id="video" autoplay playsinline controls></video>
+<div id="status">Ожидание подключения</div>
+<div class="small">Видео передаётся напрямую между телефоном и этим браузером. Не отправляй код посторонним.</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let ws=null,pc=null;
+function status(t){$("status").textContent=t}
+function send(o){if(ws&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(o))}
+function cleanup(){if(pc){pc.close();pc=null}if(ws){ws.close();ws=null}$("video").srcObject=null}
+$("connect").onclick=()=>{
+ const room=$("room").value.trim();if(!room)return status("Введи код трансляции");
+ cleanup();status("Подключаемся к серверу…");
+ const scheme=location.protocol==="https:"?"wss":"ws";
+ ws=new WebSocket(scheme+"://"+location.host+"/signal");
+ ws.onopen=()=>{send({type:"join",role:"viewer",room});status("Ждём телефон…")};
+ ws.onerror=()=>status("Не удалось подключиться к серверу");
+ ws.onclose=()=>{if(pc)status("Соединение с сервером закрыто")};
+ ws.onmessage=async e=>{
+  const m=JSON.parse(e.data);
+  if(m.type==="error"){status(m.message);return}
+  if(m.type==="ready"){
+   pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+   pc.addTransceiver("video",{direction:"recvonly"});
+   pc.ontrack=ev=>{$("video").srcObject=ev.streams[0];status("Трансляция подключена")};
+   pc.onicecandidate=ev=>{if(ev.candidate)send({type:"candidate",candidate:ev.candidate})};
+   pc.oniceconnectionstatechange=()=>status("WebRTC: "+pc.iceConnectionState);
+   const offer=await pc.createOffer();await pc.setLocalDescription(offer);send({type:"offer",sdp:offer.sdp});
+   status("Устанавливаем видеосоединение…");
+  }else if(m.type==="answer"&&pc){await pc.setRemoteDescription({type:"answer",sdp:m.sdp})}
+  else if(m.type==="candidate"&&pc&&m.candidate){try{await pc.addIceCandidate(m.candidate)}catch(err){console.warn(err)}}
+  else if(m.type==="peer-left"){status("Телефон отключился")}
+ };
+};
+</script></body></html>
