@@ -267,31 +267,23 @@ class MainActivity : AppCompatActivity() {
                 val provider = future.get()
                 cameraProvider = provider
                 provider.unbindAll()
-                val baseSelector = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-                val wideTarget = if (wideMode && !frontCamera) findUltraWideCameraTarget(provider) else null
-                activeWideTarget = wideTarget
-                val selector = if (wideTarget != null) {
-                    CameraSelector.Builder().addCameraFilter { infos ->
-                        infos.filter { info ->
-                            try { Camera2CameraInfo.from(info).cameraId == wideTarget.logicalCameraId }
-                            catch (_: Exception) { false }
-                        }
-                    }.build()
-                } else baseSelector
-                if (wideMode && wideTarget == null) {
-                    wideMode = false
-                    Toast.makeText(this, "Отдельная ультраширокая камера не найдена на этом устройстве", Toast.LENGTH_LONG).show()
-                }
+                val selector = if (frontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                // Prefer CameraX logical zoom: Android may switch to the physical 0.6x
+                // lens internally even when the lens is not exposed as a separate camera ID.
+                activeWideTarget = null
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(qualities[qualityIndex]))
                     .build()
 
                 val previewBuilder = Preview.Builder()
+                    .setResolutionSelector(
+                        androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(
+                                androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                            )
+                            .build()
+                    )
                 val videoBuilder = VideoCapture.Builder(recorder)
-                if (wideTarget?.physicalCameraId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(wideTarget.physicalCameraId)
-                    Camera2Interop.Extender(videoBuilder).setPhysicalCameraId(wideTarget.physicalCameraId)
-                }
                 val capture = videoBuilder.build()
                 // One CameraX stream feeds an OpenGL renderer that draws it for both VR eyes.
                 val single = previewBuilder.build().also {
@@ -299,8 +291,23 @@ class MainActivity : AppCompatActivity() {
                 }
                 boundCamera = provider.bindToLifecycle(this, selector, single, capture)
                 videoCapture = capture
-                zoomButton.text = if (wideMode) "0.6x" else "1.0x"
-                status.text = if (wideMode) "ШИРОКИЙ УГОЛ • 0.6x" else "VR СТЕРЕО ГОТОВО • ${qualityNames[qualityIndex]}"
+                if (wideMode && !frontCamera) {
+                    val zoomState = boundCamera?.cameraInfo?.zoomState?.value
+                    if (zoomState != null && zoomState.minZoomRatio <= 0.6f) {
+                        boundCamera?.cameraControl?.setZoomRatio(0.6f)
+                        zoomButton.text = "0.6x"
+                        status.text = "УЛЬТРАШИРИК • 0.6x"
+                    } else {
+                        wideMode = false
+                        zoomButton.text = "1.0x"
+                        status.text = "0.6x не доступен через CameraX (min ${zoomState?.minZoomRatio ?: "?"}x)"
+                        Toast.makeText(this, "Телефон не передал объектив 0.6x приложению. Открой диагностику камер и пришли скрин.", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    boundCamera?.cameraControl?.setZoomRatio(1.0f)
+                    zoomButton.text = "1.0x"
+                    status.text = "VR СТЕРЕО ГОТОВО • ${qualityNames[qualityIndex]}"
+                }
             } catch (e: Exception) {
                 status.text = "Ошибка камеры: ${e.localizedMessage ?: "неизвестно"}"
             }
@@ -377,7 +384,10 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             lines += "Ошибка чтения Camera2: ${e.localizedMessage}"
         }
-        lines += "Выбранный ширик: " + (activeWideTarget?.let { "${it.logicalCameraId} / физический ${it.physicalCameraId ?: "отдельная камера"} / ${it.focalLength} мм" } ?: "не выбран")
+        val zoom = boundCamera?.cameraInfo?.zoomState?.value
+        lines += "CameraX zoom: " + (zoom?.let { "min=${it.minZoomRatio}x, max=${it.maxZoomRatio}x, текущий=${it.zoomRatio}x" } ?: "нет данных")
+        lines += "Запрошенный режим: " + if (wideMode) "0.6x" else "1.0x"
+        lines += "Выбранный физический объектив: " + (activeWideTarget?.let { "${it.logicalCameraId} / ${it.physicalCameraId ?: "отдельная камера"} / ${it.focalLength} мм" } ?: "логический CameraX")
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Диагностика камер")
             .setMessage(lines.joinToString("\n"))
