@@ -26,6 +26,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -242,7 +243,15 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(recordButton, 0xFFE54858.toInt(), 0xFFFFFFFF.toInt(), 14)
         controlsPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(52)))
-        root.addView(controlsPanel, LinearLayout.LayoutParams(panelWidth, -1))
+        // Keep the preview fixed; only the controls column scrolls on short screens.
+        val controlsScroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(0x00000000)
+            addView(controlsPanel, ScrollView.LayoutParams(-1, -2))
+        }
+        root.addView(controlsScroll, LinearLayout.LayoutParams(panelWidth, -1))
         setContentView(root)
     }
 
