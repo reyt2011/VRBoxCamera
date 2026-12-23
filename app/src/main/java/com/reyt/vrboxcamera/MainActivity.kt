@@ -98,8 +98,8 @@ class MainActivity : AppCompatActivity() {
         }
         leftPreview = makePreview()
         rightPreview = makePreview()
-        previews.addView(leftPreview, LinearLayout.LayoutParams(0, 0, 1f).apply { height = 0; weight = 1f })
-        previews.addView(rightPreview, LinearLayout.LayoutParams(0, 0, 1f).apply { height = 0; weight = 1f })
+        previews.addView(leftPreview, LinearLayout.LayoutParams(0, -1, 1f))
+        previews.addView(rightPreview, LinearLayout.LayoutParams(0, -1, 1f))
         root.addView(previews, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val controls = LinearLayout(this).apply {
