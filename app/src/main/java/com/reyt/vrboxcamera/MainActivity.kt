@@ -26,7 +26,6 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoRecordEvent
-import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.text.SimpleDateFormat
@@ -34,8 +33,7 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var leftPreview: PreviewView
-    private lateinit var rightPreview: PreviewView
+    private lateinit var stereoPreview: StereoPreviewView
     private lateinit var status: TextView
     private lateinit var recordButton: Button
     private lateinit var stopButton: Button
@@ -113,10 +111,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(3, 8, 3, 8)
             setBackgroundColor(0xFF000000.toInt())
         }
-        leftPreview = makePreview()
-        rightPreview = makePreview()
-        previewPanel.addView(leftPreview, LinearLayout.LayoutParams(0, -1, 1f))
-        previewPanel.addView(rightPreview, LinearLayout.LayoutParams(0, -1, 1f))
+        stereoPreview = StereoPreviewView(this)
+        previewPanel.addView(stereoPreview, LinearLayout.LayoutParams(-1, -1))
         previewPanel.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_UP) {
                 val now = System.currentTimeMillis()
@@ -188,11 +184,6 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    private fun makePreview() = PreviewView(this).apply {
-        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        scaleType = PreviewView.ScaleType.FILL_CENTER
-    }
-
     private fun hasPermissions(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -208,17 +199,15 @@ class MainActivity : AppCompatActivity() {
                     .setQualitySelector(QualitySelector.from(qualities[qualityIndex]))
                     .build()
                 val capture = VideoCapture.withOutput(recorder)
-                // One camera preview stream only: avoids requesting two hardware preview outputs.
-                // A dedicated stereo renderer will duplicate this single stream for both VR eyes.
+                // One CameraX stream feeds an OpenGL renderer that draws it for both VR eyes.
                 val single = Preview.Builder().build().also {
-                    it.setSurfaceProvider(leftPreview.surfaceProvider)
+                    it.setSurfaceProvider(stereoPreview.surfaceProvider)
                 }
                 boundCamera = provider.bindToLifecycle(this, selector, single, capture)
-                rightPreview.visibility = View.GONE
                 videoCapture = capture
                 wideMode = false
                 zoomButton.text = "1.0x"
-                status.text = "КАМЕРА ГОТОВА • ${qualityNames[qualityIndex]} • один поток"
+                status.text = "VR СТЕРЕО ГОТОВО • ${qualityNames[qualityIndex]}"
             } catch (e: Exception) {
                 status.text = "Ошибка камеры: ${e.localizedMessage ?: "неизвестно"}"
             }
@@ -306,6 +295,16 @@ class MainActivity : AppCompatActivity() {
         recording?.stop()
         stopButton.visibility = View.GONE
         status.text = "Завершаю сохранение видео…"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::stereoPreview.isInitialized) stereoPreview.onResume()
+    }
+
+    override fun onPause() {
+        if (::stereoPreview.isInitialized) stereoPreview.onPause()
+        super.onPause()
     }
 
     override fun onDestroy() {
