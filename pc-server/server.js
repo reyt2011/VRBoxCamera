@@ -9,7 +9,7 @@ const rooms = new Map();
 
 const server = http.createServer((req, res) => {
   const pathname = new URL(req.url, "http://localhost").pathname;
-  const file = pathname === "/" ? "index.html" : pathname.replace(/^\\/+/, "");
+  const file = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const full = path.resolve(ROOT, file);
   if (!full.startsWith(ROOT + path.sep) && full !== path.join(ROOT, "index.html")) {
     res.writeHead(403); return res.end("Forbidden");
