@@ -80,13 +80,6 @@ class HandTrackingOverlay(context: Context) : View(context) {
         return Pair(0.5f + (point.first - 0.5f) * fitX, 0.5f + (point.second - 0.5f) * fitY)
     }
 
-    fun menuHit(point: Pair<Float, Float>): Int {
-        val b = menuBounds()
-        if (point.second !in b[12]..b[13]) return -1
-        for (button in 0..5) if (point.first in b[button * 2]..b[button * 2 + 1]) return button
-        return -1
-    }
-
     fun updateHands(value: List<TrackedHand>) {
         hands = value
         postInvalidateOnAnimation()
