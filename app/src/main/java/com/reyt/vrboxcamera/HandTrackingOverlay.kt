@@ -133,7 +133,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
             val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "🌐 БРАУЗЕР", "✕")
             for (eye in 0..1) {
                 val offset = eye * eyeWidth
-                for (button in 0..3) {
+                for (button in 0..4) {
                     val left = offset + eyeWidth * b[button * 2]
                     val right = offset + eyeWidth * b[button * 2 + 1]
                     val top = height * b[10]
