@@ -141,19 +141,20 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
         val rotated = rotationDegrees % 180 != 0
         val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
-        // FILL each eye viewport: crop the excess source area instead of
-        // fitting the full frame with black bars. Keep the image proportions.
-        val cropX: Float
-        val cropY: Float
+        // CONTAIN: preserve the complete native camera frame and its aspect ratio.
+        // Each eye gets the full 4:3 image; unused viewport space is letterboxed,
+        // never stretched or cropped.
+        val fitX: Float
+        val fitY: Float
         if (targetAspect > sourceAspect) {
-            cropX = 1f
-            cropY = sourceAspect / targetAspect
+            fitX = sourceAspect / targetAspect
+            fitY = 1f
         } else {
-            cropX = targetAspect / sourceAspect
-            cropY = 1f
+            fitX = 1f
+            fitY = targetAspect / sourceAspect
         }
-        GLES20.glUniform2f(cropHandle, cropX, cropY)
-        GLES20.glUniform2f(fitHandle, 1f, 1f)
+        GLES20.glUniform2f(cropHandle, 1f, 1f)
+        GLES20.glUniform2f(fitHandle, fitX, fitY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         // The current device preview is upside down in landscape; apply a consistent 180-degree correction to every lens.
         GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 180).toDouble()).toFloat())
@@ -244,8 +245,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
-                // Fill the complete eye viewport; source aspect is preserved by UV cropping.
-                gl_Position = aPosition;
+                // Fit the complete source frame inside each eye viewport without distortion.
+                gl_Position = vec4(aPosition.xy * uFit, aPosition.zw);
                 vPosition = aPosition.xy;
                 vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
             }
