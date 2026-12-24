@@ -70,9 +70,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var countdownSeek: SeekBar
     private lateinit var controlsPanel: LinearLayout
     private lateinit var controlsScroll: ScrollView
-    private lateinit var streamButton: Button
     private lateinit var recordDot: View
-    private lateinit var streamDot: View
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
@@ -98,10 +96,6 @@ class MainActivity : AppCompatActivity() {
     private var countdownSeconds = 3
     private var lastTapAt = 0L
     private var recordingActive = false
-    private var streamingActive = false
-    private var streamServerUrl = ""
-    private var streamRoomCode = ""
-    private var cameraStreamer: WebRtcCameraStreamer? = null
     private val qualities = listOf(Quality.FHD, Quality.HD, Quality.SD)
     private val qualityNames = listOf("1080p", "720p", "480p")
 
@@ -114,7 +108,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        StreamDiagnostics.install(applicationContext)
         buildUi()
         if (hasPermissions()) startCamera() else permissionLauncher.launch(
             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -141,12 +134,7 @@ class MainActivity : AppCompatActivity() {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFF303B.toInt()) }
             visibility = View.GONE
         }
-        streamDot = View(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF299BFF.toInt()) }
-            visibility = View.GONE
-        }
         indicatorRow.addView(recordDot, LinearLayout.LayoutParams(dp(11), dp(11)))
-        indicatorRow.addView(streamDot, LinearLayout.LayoutParams(dp(11), dp(11)).apply { leftMargin = dp(5) })
         previewArea.addView(indicatorRow, FrameLayout.LayoutParams(dp(34), dp(18), Gravity.TOP or Gravity.END).apply { topMargin = dp(14); rightMargin = dp(14) })
         stopButton = Button(this).apply {
             text = "■  СТОП"
@@ -160,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         })
         var lastPreviewTap = 0L
         previewArea.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_UP && (recordingActive || streamingActive)) {
+            if (event.action == MotionEvent.ACTION_UP && recordingActive) {
                 val now = System.currentTimeMillis()
                 if (now - lastPreviewTap in 1..450) {
                     stopButton.visibility = View.VISIBLE
@@ -296,29 +284,6 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(recordButton, 0xFFE54858.toInt(), 0xFFFFFFFF.toInt(), 14)
         controlsPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(52)))
-        streamButton = Button(this).apply {
-            text = "↗  ТРАНСЛЯЦИЯ НА ПК"
-            textSize = 12f
-            setOnClickListener { showStreamingDialog() }
-        }
-        styleButton(streamButton, 0xFF174B79.toInt(), 0xFFEAF5FF.toInt(), 14)
-        controlsPanel.addView(streamButton, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
-        val logButton = Button(this).apply {
-            text = "Последняя ошибка стрима"
-            setOnClickListener {
-                val report = StreamDiagnostics.report(this@MainActivity)
-                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Журнал трансляции")
-                    .setMessage(report)
-                    .setPositiveButton("Копировать") { _, _ ->
-                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Stream log", report))
-                        Toast.makeText(this@MainActivity, "Скопировано", Toast.LENGTH_SHORT).show()
-                    }.setNegativeButton("Закрыть", null).show()
-            }
-        }
-        styleButton(logButton, 0xFF26374B.toInt(), 0xFFFFFFFF.toInt(), 12)
-        controlsPanel.addView(logButton, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(7) })
         // Keep the preview fixed; only the controls column scrolls on short screens.
         controlsScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -622,7 +587,7 @@ class MainActivity : AppCompatActivity() {
         recordingActive = false
         if (::recordDot.isInitialized) recordDot.visibility = View.GONE
         stopButton.visibility = View.GONE
-        if (!streamingActive) controlsScroll.visibility = View.VISIBLE
+        controlsScroll.visibility = View.VISIBLE
         recordButton.isEnabled = true
         recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
     }
@@ -1120,118 +1085,6 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    private fun showStreamingDialog() {
-        if (streamingActive) { stopCameraStream(); return }
-        val input = EditText(this).apply {
-            hint = "https://....trycloudflare.com"
-            setSingleLine(true)
-            textSize = 14f
-            setText(getSharedPreferences("stream", MODE_PRIVATE).getString("server_url", ""))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(4))
-            addView(TextView(this@MainActivity).apply {
-                text = "Вставь HTTPS-адрес, который покажет cloudflared на ПК. Сервер должен быть запущен."
-                textSize = 13f
-                setTextColor(0xFFB7C4D8.toInt())
-            })
-            addView(input, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
-        }
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Трансляция на ПК")
-            .setView(content)
-            .setPositiveButton("Продолжить") { _, _ ->
-                val url = input.text.toString().trim().trimEnd('/')
-                if (!(url.startsWith("https://") || url.startsWith("http://"))) {
-                    Toast.makeText(this, "Вставь полный адрес сервера, начиная с https://", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                streamServerUrl = url
-                getSharedPreferences("stream", MODE_PRIVATE).edit().putString("server_url", url).apply()
-                beginCameraStream()
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun beginCameraStream() {
-        StreamDiagnostics.reset(applicationContext)
-        StreamDiagnostics.log(applicationContext, "Starting camera capture stream")
-        streamRoomCode = UUID.randomUUID().toString().replace("-", "").take(12).uppercase(Locale.US)
-        try {
-            val ready = object : android.os.ResultReceiver(Handler(Looper.getMainLooper())) {
-                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                    if (resultCode == 1 && !isFinishing && !isDestroyed) startStreamAfterService()
-                }
-            }
-            streamButton.isEnabled = false
-            streamButton.text = "ПОДКЛЮЧАЮ…"
-            ContextCompat.startForegroundService(this, Intent(this, StreamForegroundService::class.java).putExtra("ready", ready))
-        } catch (e: Exception) {
-            StreamDiagnostics.error(applicationContext, e)
-            stopCameraStream("Ошибка запуска службы: " + e.message)
-        }
-    }
-
-    private fun startStreamAfterService() {
-        try {
-            StreamDiagnostics.log(applicationContext, "Releasing CameraX and starting camera-only WebRTC capture")
-            cameraProvider?.unbindAll()
-            boundCamera = null
-            videoCapture = null
-            closeDirectCamera2Preview()
-            cameraStreamer = WebRtcCameraStreamer(
-                this, streamServerUrl, streamRoomCode, selectedCameraId, frontCamera,
-                onStatus = { message -> StreamDiagnostics.log(applicationContext, message); runOnUiThread { status.text = message } },
-                onConnected = {
-                    runOnUiThread {
-                        streamingActive = true
-                        streamDot.visibility = View.VISIBLE
-                        controlsScroll.visibility = View.GONE
-                        stopButton.visibility = View.GONE
-                        streamButton.isEnabled = true
-                        streamButton.text = "■  ОСТАНОВИТЬ ТРАНСЛЯЦИЮ"
-                        Toast.makeText(this, "Трансляция подключена • код $streamRoomCode", Toast.LENGTH_LONG).show()
-                    }
-                },
-                onError = { message ->
-                    StreamDiagnostics.log(applicationContext, message)
-                    runOnUiThread {
-                        status.text = message
-                        stopCameraStream(message)
-                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                    }
-                }
-            )
-            streamButton.isEnabled = false
-            streamButton.text = "ПОДКЛЮЧАЮ…"
-            cameraStreamer?.start()
-            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VRBoxCamera room", streamRoomCode))
-            status.text = "КОД $streamRoomCode • открой на ПК http://localhost:8765"
-            Toast.makeText(this, "Код $streamRoomCode скопирован. На ПК открой http://localhost:8765", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            StreamDiagnostics.error(applicationContext, e)
-            status.text = "Ошибка запуска трансляции: " + (e.localizedMessage ?: "неизвестно")
-            stopCameraStream()
-        }
-    }
-
-    private fun stopCameraStream(statusMessage: String = "Трансляция остановлена") {
-        try { cameraStreamer?.close() } catch (_: Exception) {}
-        cameraStreamer = null
-        streamingActive = false
-        if (::streamDot.isInitialized) streamDot.visibility = View.GONE
-        try { stopService(Intent(this, StreamForegroundService::class.java)) } catch (_: Exception) {}
-        if (::streamButton.isInitialized) { streamButton.isEnabled = true; streamButton.text = "↗  ТРАНСЛЯЦИЯ НА ПК" }
-        if (::controlsScroll.isInitialized && !recordingActive) controlsScroll.visibility = View.VISIBLE
-        if (::stopButton.isInitialized && !recordingActive) stopButton.visibility = View.GONE
-        if (::status.isInitialized) status.text = statusMessage
-        if (!isFinishing && !isDestroyed) startCamera()
-    }
-
     private fun stopRecording() {
         countdownTimer?.cancel()
         countdownTimer = null
@@ -1260,7 +1113,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         countdownTimer?.cancel()
-        stopCameraStream()
         recording?.stop()
         closeDirectCamera2Preview()
         cameraProvider?.unbindAll()
