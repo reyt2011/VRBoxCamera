@@ -36,9 +36,15 @@ Hand slots are sorted by wrist x-coordinate. Handedness is anatomical side (left
 ## Train
 
     python -m pip install -r ml/vrbox_hand_ai/requirements.txt
-    python ml/vrbox_hand_ai/train.py --annotations data/train.json --epochs 60 --batch-size 16
+    python ml/vrbox_hand_ai/train.py --annotations data/train.json --epochs 60 --batch-size 16 --imagenet-init
 
-The script saves a checkpoint. Start with a small, manually checked dataset, then expand it with varied lighting, skin tones, backgrounds, hand sizes, camera angles, motion blur, and partial occlusion. Split by recording/session, not adjacent frames, to avoid train/validation leakage.
+The script saves a checkpoint. The optional --imagenet-init flag starts the MobileNetV3 encoder from generic ImageNet weights; it downloads those weights when first used. Start with a small, manually checked dataset, then expand it with varied lighting, skin tones, backgrounds, hand sizes, camera angles, motion blur, and partial occlusion. Split by recording/session, not adjacent frames, to avoid train/validation leakage.
+
+Evaluate on a separate held-out annotation JSON (do not reuse training frames):
+
+    python ml/vrbox_hand_ai/evaluate.py --annotations data/val.json --checkpoint vrbox_hand_ai.pt
+
+The evaluator reports mean normalized landmark error, PCK@0.05, and hand-presence precision/recall.
 
 ## Export
 
