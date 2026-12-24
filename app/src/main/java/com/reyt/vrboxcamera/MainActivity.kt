@@ -366,6 +366,13 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(recordButton, 0xFFE54858.toInt(), 0xFFFFFFFF.toInt(), 14)
         controlsPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(52)))
+        val hidePanelButton = Button(this).apply {
+            text = "СВЕРНУТЬ ПАНЕЛЬ"
+            textSize = 11f
+            setOnClickListener { setMenuVisible(false) }
+        }
+        styleButton(hidePanelButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
+        controlsPanel.addView(hidePanelButton, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
         // Keep the preview fixed; only the controls column scrolls on short screens.
         controlsScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -416,16 +423,7 @@ class MainActivity : AppCompatActivity() {
     // Hold an open palm for two seconds. A release is required before the next toggle.
     // Called on the UI thread by both CameraX and Camera2 hand analyzers.
     private fun updatePalmMenuGesture(hands: List<List<Pair<Float, Float>>>) {
-        if (!recordingActive) {
-            palmHoldStartedMs = 0L
-            palmReleaseStartedMs = 0L
-            palmGestureLatched = false
-            pinchArmed = false
-            handOverlay.cursor = null
-            handOverlay.pinching = false
-            handOverlay.menuVisible = false
-            return
-        }
+        // Gesture menu must work before recording starts as well as during recording.
         fun isOpenPalm(points: List<Pair<Float, Float>>): Boolean {
             if (points.size < 21) return false
             fun distance(a: Int, b: Int): Float {
@@ -461,7 +459,11 @@ class MainActivity : AppCompatActivity() {
             if (ratio < 0.30f && pinchArmed) {
                 pinchArmed = false
                 when (handOverlay.menuHit(point)) {
-                    0 -> { handOverlay.menuVisible = false; stopRecording(); return }
+                    0 -> {
+                        handOverlay.menuVisible = false
+                        if (recordingActive) stopRecording()
+                        return
+                    }
                     1 -> toggleTorch()
                     2 -> { handOverlay.menuVisible = false; handOverlay.cursor = null; handOverlay.pinching = false; return }
                 }
