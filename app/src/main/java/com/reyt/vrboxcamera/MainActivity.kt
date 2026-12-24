@@ -322,13 +322,6 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
         controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
-        val browserButton = Button(this).apply {
-            text = "🌐  ОТКРЫТЬ CHROMIUM"
-            textSize = 11f
-            setOnClickListener { toggleBrowser(!browserVisible) }
-        }
-        styleButton(browserButton, 0xFF28506B.toInt(), 0xFFD8F2FF.toInt(), 12)
-        controlsPanel.addView(browserButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
         // Rotation controls are overlaid on the live preview so they remain visible
         // without scrolling the side settings panel.
@@ -589,7 +582,8 @@ class MainActivity : AppCompatActivity() {
                         0 -> { handOverlay.menuVisible = false; if (recordingActive) stopRecording(); selected = true }
                         1 -> { toggleTorch(); selected = true }
                         2 -> { noteOverlay.visible = true; handOverlay.menuVisible = false; selected = true }
-                        3 -> { handOverlay.menuVisible = false; selected = true }
+                        3 -> { toggleBrowser(true); handOverlay.menuVisible = false; selected = true }
+                        4 -> { handOverlay.menuVisible = false; selected = true }
                     }
                     if (selected) break
                 }
