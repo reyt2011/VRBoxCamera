@@ -49,7 +49,7 @@ dependencies {
 // Download the official landmark-only hand model into app assets before compilation.
 val handModel = layout.projectDirectory.file("src/main/assets/hand_landmarker.task")
 val downloadHandModel by tasks.registering {
-    outputs.file(gestureModel)
+    outputs.file(handModel)
     doLast {
         val target = handModel.asFile
         if (!target.exists()) {
