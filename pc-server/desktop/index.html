@@ -24,10 +24,10 @@
 <section class="panel viewer"><div class="viewerTop"><b>Просмотр с телефона</b><span class="pill">WEBRTC</span></div><iframe id="view" src="http://localhost:8765"></iframe></section></div>
 <script>
 const $=id=>document.getElementById(id);
-window.vrbox.onState(s=>{
+let viewerLoaded = false;\nwindow.vrbox.onState(s=>{
  $("status").textContent=s.message||"";
  $("topStatus").textContent=s.tunnelUrl?"Готово к подключению":s.serverReady?"Сервер запущен · ждём туннель":"Запуск…";
- $("serverDot").className="dot"+(s.serverReady?" ok":"");
+ $("serverDot").className="dot"+(s.serverReady?" ok":"");\n if(s.serverReady && !viewerLoaded){ $("view").src="http://127.0.0.1:8765"; viewerLoaded=true; }
  $("tunnelDot").className="dot"+(s.tunnelUrl?" ok":"");
  $("url").textContent=s.tunnelUrl||"Ожидание адреса Cloudflare…";
  if(s.tunnelUrl){window.vrbox.makeQr(s.tunnelUrl).then(src=>{$("qr").src=src;$("qr").style.display="block"});}
