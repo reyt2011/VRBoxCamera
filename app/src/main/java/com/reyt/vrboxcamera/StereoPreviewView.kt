@@ -70,7 +70,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             val st = cameraTexture ?: return@queueEvent
             try {
                 bufferWidth = 1280
-                bufferHeight = 720
+                bufferHeight = 960
                 rotationDegrees = 90
                 st.setDefaultBufferSize(bufferWidth, bufferHeight)
                 cameraSurface?.release()
