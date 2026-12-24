@@ -63,6 +63,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var recordButton: Button
     private lateinit var stopButton: Button
+    private lateinit var recordingMenu: LinearLayout
+    private lateinit var torchButton: Button
+    private var torchOn = false
+    private var directRequest: CaptureRequest.Builder? = null
     private lateinit var cameraButton: Button
     private lateinit var cameraRotationButton: Button
     private lateinit var trackerRotationButton: Button
@@ -173,7 +177,20 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { stopRecording() }
         }
         styleButton(stopButton, 0xFF3A202A.toInt(), 0xFFFFAAB2.toInt(), 16)
-        previewArea.addView(stopButton, FrameLayout.LayoutParams(dp(132), dp(54), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        torchButton = Button(this).apply {
+            text = "ФОНАРИК • ВЫКЛ"
+            textSize = 14f
+            setOnClickListener { toggleTorch() }
+        }
+        styleButton(torchButton, 0xFF35445B.toInt(), 0xFFEAF1FC.toInt(), 16)
+        recordingMenu = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        recordingMenu.addView(stopButton, LinearLayout.LayoutParams(dp(132), dp(54)).apply { rightMargin = dp(6) })
+        recordingMenu.addView(torchButton, LinearLayout.LayoutParams(dp(150), dp(54)))
+        previewArea.addView(recordingMenu, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(18)
         })
         var lastPreviewTap = 0L
@@ -181,6 +198,7 @@ class MainActivity : AppCompatActivity() {
             if (event.action == MotionEvent.ACTION_UP && recordingActive) {
                 val now = System.currentTimeMillis()
                 if (now - lastPreviewTap in 1..450) {
+                    recordingMenu.visibility = if (recordingMenu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                     stopButton.visibility = View.VISIBLE
                     lastPreviewTap = 0L
                 } else {
@@ -373,6 +391,44 @@ class MainActivity : AppCompatActivity() {
 
 
     /** The rotation buttons belong to the settings menu and must never cover the live view alone. */
+    private fun toggleTorch() {
+        val enabled = !torchOn
+        if (usingDirectCamera2) {
+            val device = camera2PreviewDevice
+            val session = camera2PreviewSession
+            val request = directRequest
+            if (device == null || session == null || request == null) return
+            try {
+                val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+                if (manager.getCameraCharacteristics(device.id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) != true) {
+                    Toast.makeText(this, "У этой камеры нет фонарика", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                request.set(CaptureRequest.FLASH_MODE, if (enabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                session.setRepeatingRequest(request.build(), null, Handler(Looper.getMainLooper()))
+                updateTorchLabel(enabled)
+            } catch (e: Exception) {
+                Toast.makeText(this, "Фонарик недоступен", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            val camera = boundCamera ?: return
+            if (!camera.cameraInfo.hasFlashUnit()) {
+                Toast.makeText(this, "У этой камеры нет фонарика", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val future = camera.cameraControl.enableTorch(enabled)
+            future.addListener({
+                try { future.get(); updateTorchLabel(enabled) }
+                catch (_: Exception) { Toast.makeText(this, "Фонарик недоступен", Toast.LENGTH_SHORT).show() }
+            }, ContextCompat.getMainExecutor(this))
+        }
+    }
+
+    private fun updateTorchLabel(enabled: Boolean) {
+        torchOn = enabled
+        torchButton.text = if (enabled) "ФОНАРИК • ВКЛ" else "ФОНАРИК • ВЫКЛ"
+    }
+
     private fun setMenuVisible(visible: Boolean) {
         val visibility = if (visible) View.VISIBLE else View.GONE
         controlsScroll.visibility = visibility
@@ -587,6 +643,7 @@ class MainActivity : AppCompatActivity() {
         try { camera2PreviewSession?.close() } catch (_: Exception) {}
         try { camera2PreviewDevice?.close() } catch (_: Exception) {}
         camera2PreviewSession = null
+        directRequest = null
         camera2PreviewDevice = null
         camera2PreviewSurface = null
         usingDirectCamera2 = false
@@ -715,7 +772,8 @@ class MainActivity : AppCompatActivity() {
                             addTarget(surface)
                             camera2HandReader?.surface?.let { addTarget(it) }
                             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                        }.build()
+                            set(CaptureRequest.FLASH_MODE, if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                        }.also { directRequest = it }.build()
                         session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
                         status.text = "КАМЕРА $id • ШИРИК PREVIEW ГОТОВ • МОЖНО ЗАПИСЫВАТЬ"
                         recordButton.isEnabled = true
@@ -797,7 +855,7 @@ class MainActivity : AppCompatActivity() {
                         recordingActive = true
                         recordDot.visibility = View.VISIBLE
                         setMenuVisible(false)
-                        stopButton.visibility = View.GONE
+                        recordingMenu.visibility = View.GONE
                         recordButton.isEnabled = true
                         recordButton.text = "● ИДЁТ ЗАПИСЬ"
                         status.text = "ЗАПИСЬ ШИРИКА • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
@@ -842,7 +900,7 @@ class MainActivity : AppCompatActivity() {
         camera2RecordingActive = false
         recordingActive = false
         if (::recordDot.isInitialized) recordDot.visibility = View.GONE
-        stopButton.visibility = View.GONE
+        recordingMenu.visibility = View.GONE
         setMenuVisible(true)
         recordButton.isEnabled = true
         recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
@@ -1312,7 +1370,7 @@ class MainActivity : AppCompatActivity() {
                     recordingActive = true
                     recordDot.visibility = View.VISIBLE
                     setMenuVisible(false)
-                    stopButton.visibility = View.GONE
+                    recordingMenu.visibility = View.GONE
                     recordButton.isEnabled = true
                     recordButton.text = "● ИДЁТ ЗАПИСЬ"
                     status.text = "ЗАПИСЬ ИДЁТ • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
@@ -1321,7 +1379,7 @@ class MainActivity : AppCompatActivity() {
                     recording = null
                     recordingActive = false
                     recordDot.visibility = View.GONE
-                    stopButton.visibility = View.GONE
+                    recordingMenu.visibility = View.GONE
                     setMenuVisible(true)
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
@@ -1350,7 +1408,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         recording?.stop()
-        stopButton.visibility = View.GONE
+        recordingMenu.visibility = View.GONE
         status.text = "Завершаю сохранение видео…"
     }
 
