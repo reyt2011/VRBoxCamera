@@ -70,7 +70,8 @@ class WebRtcCameraStreamer(
             videoSource = factory!!.createVideoSource(false)
             textureHelper = SurfaceTextureHelper.create("VRBoxCameraCapture", eglBase.eglBaseContext)
             capturer!!.initialize(textureHelper, context, videoSource!!.capturerObserver)
-            capturer!!.startCapture(1280, 720, 24)
+            // Request a native 4:3 camera frame instead of 16:9.
+            capturer!!.startCapture(1280, 960, 24)
             videoTrack = factory!!.createVideoTrack("vrbox-camera", videoSource)
 
             val iceServers = listOf(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
