@@ -394,10 +394,14 @@ class MainActivity : AppCompatActivity() {
                 val single = previewBuilder.build().also {
                     it.setSurfaceProvider(stereoPreview.surfaceProvider)
                 }
-                val analysis = ImageAnalysis.Builder()
+                val analysisBuilder = ImageAnalysis.Builder()
                     .setTargetResolution(Size(640, 360))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
+                // Keep hand analysis on the same physical lens as the preview/video.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && selectedPhysicalCameraId != null) {
+                    Camera2Interop.Extender(analysisBuilder).setPhysicalCameraId(selectedPhysicalCameraId!!)
+                }
+                val analysis = analysisBuilder.build()
                 handAnalysis?.clearAnalyzer()
                 handAnalyzer?.close()
                 handAnalysis = analysis
