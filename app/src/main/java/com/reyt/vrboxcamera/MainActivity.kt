@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var stopButton: Button
     private lateinit var cameraButton: Button
     private lateinit var zoomButton: Button
+    private lateinit var zoomSeekBar: SeekBar
     private lateinit var qualityButton: Button
     private lateinit var countdownLabel: TextView
     private lateinit var countdownSeek: SeekBar
@@ -214,6 +215,29 @@ class MainActivity : AppCompatActivity() {
 
         zoomButton = Button(this).apply { text = "1.0x"; visibility = View.GONE }
         controlsPanel.addView(zoomButton, LinearLayout.LayoutParams(-1, dp(1)))
+        val zoomCaption = TextView(this).apply {
+            text = "ПРИБЛИЖЕНИЕ КАМЕРЫ • 1.0x"
+            textSize = 10f
+            setTextColor(0xFF9EB4D0.toInt())
+            gravity = Gravity.CENTER
+        }
+        controlsPanel.addView(zoomCaption, LinearLayout.LayoutParams(-1, dp(24)))
+        zoomSeekBar = SeekBar(this).apply {
+            max = 100
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val maxZoom = boundCamera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 4f
+                    val ratio = 1f + (maxZoom - 1f) * progress / 100f
+                    zoomCaption.text = "ПРИБЛИЖЕНИЕ КАМЕРЫ • " + "%.1fx".format(Locale.US, ratio)
+                    if (fromUser) boundCamera?.cameraControl?.setZoomRatio(ratio)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        controlsPanel.addView(zoomSeekBar, LinearLayout.LayoutParams(-1, dp(38)))
+
 
         val qualityCaption = TextView(this).apply {
             text = "КАЧЕСТВО ВИДЕО"
@@ -388,6 +412,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 boundCamera = provider.bindToLifecycle(this, selector, single, capture)
                 videoCapture = capture
+                syncZoomSlider()
                 if (wideMode && !frontCamera) {
                     val zoomState = boundCamera?.cameraInfo?.zoomState?.value
                     if (zoomState != null && zoomState.minZoomRatio <= 0.6f) {
@@ -411,6 +436,16 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+
+
+    private fun syncZoomSlider() {
+        val state = boundCamera?.cameraInfo?.zoomState?.value ?: return
+        val ratio = state.zoomRatio.coerceIn(1f, state.maxZoomRatio)
+        if (::zoomSeekBar.isInitialized) {
+            zoomSeekBar.progress = if (state.maxZoomRatio <= 1f) 0 else
+                (((ratio - 1f) / (state.maxZoomRatio - 1f)) * 100f).toInt().coerceIn(0, 100)
+        }
+    }
 
     private fun toggleWideMode() { showCameraPicker() }
 
