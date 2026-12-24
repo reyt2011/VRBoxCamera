@@ -11,7 +11,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
         // Draw the live hand skeleton and gesture cursor above the note/browser surfaces.
         elevation = 12f * resources.displayMetrics.density
     }
-    @Volatile private var hands: List<List<Pair<Float, Float>>> = emptyList()
+    @Volatile private var hands: List<TrackedHand> = emptyList()
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF35F2A0.toInt()
         strokeWidth = 3.5f
@@ -70,7 +70,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
         intArrayOf(13,17,18,19,20), intArrayOf(0,17)
     )
 
-    fun updateHands(value: List<List<Pair<Float, Float>>>) {
+    fun updateHands(value: List<TrackedHand>) {
         hands = value
         postInvalidateOnAnimation()
     }
@@ -86,7 +86,8 @@ class HandTrackingOverlay(context: Context) : View(context) {
         val contentW = eyeWidth * fitX
         val contentH = height * fitY
 
-        for (hand in hands) {
+        for (tracked in hands) {
+            val hand = tracked.landmarks
             if (hand.size < 21) continue
             for (bone in bones) {
                 for (i in 0 until bone.size - 1) {
