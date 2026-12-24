@@ -25,6 +25,8 @@ class NoteOverlay(context: Context) : View(context) {
     private var pinchLatched = false
     private var lastKeyAt = 0L
     private var pinchStableFrames = 0
+    private var fistStableFrames = 0
+    private var twoFistStableFrames = 0
     private var resizeStartDistance = 0f
     private var resizeStartScale = 1f
     private var resizeStartCenter: Pair<Float, Float>? = null
@@ -60,8 +62,11 @@ class NoteOverlay(context: Context) : View(context) {
         val now = android.os.SystemClock.elapsedRealtime()
         val fists = hands.filter { isFist(it) }
 
-        // Two fists: pinch the window between the two index-finger positions.
+        // Require the classifier to agree for consecutive frames before grabbing/resizing.
         if (fists.size >= 2) {
+            twoFistStableFrames++
+            fistStableFrames = 0
+            if (twoFistStableFrames < 2) return
             val left = fists.minBy { it.landmarks[8].first }.landmarks[8]
             val right = fists.maxBy { it.landmarks[8].first }.landmarks[8]
             val currentDistance = distance(left, right).coerceAtLeast(.04f)
@@ -87,6 +92,7 @@ class NoteOverlay(context: Context) : View(context) {
             pinchStableFrames = 0
             return
         } else {
+            twoFistStableFrames = 0
             resizeStartDistance = 0f
             resizeStartCenter = null
         }
@@ -94,6 +100,8 @@ class NoteOverlay(context: Context) : View(context) {
         // One fist grabs the note anywhere, including outside its visible bounds.
         val fist = fists.firstOrNull()
         if (fist != null) {
+            fistStableFrames++
+            if (fistStableFrames < 2) return
             val point = fist.landmarks[8]
             val old = dragPoint
             if (old != null) {
@@ -106,6 +114,7 @@ class NoteOverlay(context: Context) : View(context) {
             pinchStableFrames = 0
             return
         }
+        fistStableFrames = 0
         dragPoint = null
 
         // Pinch is reserved for the keyboard and the separate floating close button.
