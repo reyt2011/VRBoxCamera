@@ -41,10 +41,10 @@ class HandLandmarkAnalyzer(
                 .setBaseOptions(base.build())
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.55f)
-                .setMinHandPresenceConfidence(0.60f)
-                .setMinTrackingConfidence(0.60f)
-                .setCannedGesturesClassifierOptions(ClassifierOptions.builder().setScoreThreshold(0.60f).build())
+                .setMinHandDetectionConfidence(0.50f)
+                .setMinHandPresenceConfidence(0.50f)
+                .setMinTrackingConfidence(0.50f)
+                .setCannedGesturesClassifierOptions(ClassifierOptions.builder().setScoreThreshold(0.45f).build())
                 .build()
         }
         val created = when (delegateMode) {
@@ -126,7 +126,7 @@ class HandLandmarkAnalyzer(
                 val points = landmarks.map { point -> Pair(point.x(), point.y()) }
                 val previous = smoothedHands.getOrNull(index)
                 val smooth = if (previous != null && previous.size == points.size) points.mapIndexed { i, point ->
-                    Pair(previous[i].first * .62f + point.first * .38f, previous[i].second * .62f + point.second * .38f)
+                    Pair(previous[i].first * .18f + point.first * .82f, previous[i].second * .18f + point.second * .82f)
                 } else points
                 if (smoothedHands.size <= index) smoothedHands.add(smooth) else smoothedHands[index] = smooth
                 TrackedHand(smooth, category?.categoryName() ?: "None", category?.score() ?: 0f)
@@ -145,10 +145,11 @@ class HandLandmarkAnalyzer(
         vBuffer: ByteBuffer, vRowStride: Int, vPixelStride: Int,
         rotationDegrees: Int
     ): Bitmap {
-        // 320x180 from a 1280x720 stream is enough for hand landmarks and
-        // substantially reduces CPU conversion and MediaPipe inference time.
-        val outW = (width / 4).coerceAtLeast(1)
-        val outH = (height / 4).coerceAtLeast(1)
+        // Keep analysis near 320x180: 640x360 camera streams must not collapse to 160x90.
+        // Larger inputs are downscaled, smaller inputs are kept at their native size.
+        val scale = minOf(1f, 320f / maxOf(width, height).toFloat())
+        val outW = (width * scale).toInt().coerceAtLeast(1)
+        val outH = (height * scale).toInt().coerceAtLeast(1)
         val yBase = yBuffer.position()
         val uBase = uBuffer.position()
         val vBase = vBuffer.position()
