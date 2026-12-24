@@ -47,11 +47,11 @@ dependencies {
 }
 
 // Download the official gesture-recognizer model into app assets before compilation.
-val handModel = layout.projectDirectory.file("src/main/assets/hand_landmarker.task")
+val gestureModel = layout.projectDirectory.file("src/main/assets/gesture_recognizer.task")
 val downloadHandModel by tasks.registering {
-    outputs.file(handModel)
+    outputs.file(gestureModel)
     doLast {
-        val target = handModel.asFile
+        val target = gestureModel.asFile
         if (!target.exists()) {
             target.parentFile.mkdirs()
             val url = URL("https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task")
