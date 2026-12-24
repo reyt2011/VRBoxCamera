@@ -27,16 +27,25 @@ class HandLandmarkAnalyzer(
     @Volatile private var rotationAdjustmentDegrees = 0
 
     init {
-        val base = BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build()
-        val options = HandLandmarkerOptions.builder()
-            .setBaseOptions(base)
-            .setRunningMode(RunningMode.VIDEO)
-            .setNumHands(2)
-            .setMinHandDetectionConfidence(0.45f)
-            .setMinHandPresenceConfidence(0.45f)
-            .setMinTrackingConfidence(0.45f)
-            .build()
-        landmarker = HandLandmarker.createFromOptions(context, options)
+        // Prefer MediaPipe's GPU delegate for faster landmark inference. Some devices
+        // do not support it reliably, so fall back to the CPU implementation automatically.
+        fun createOptions(useGpu: Boolean): HandLandmarkerOptions {
+            val baseBuilder = BaseOptions.builder().setModelAssetPath("hand_landmarker.task")
+            if (useGpu) baseBuilder.setDelegate(BaseOptions.Delegate.GPU)
+            return HandLandmarkerOptions.builder()
+                .setBaseOptions(baseBuilder.build())
+                .setRunningMode(RunningMode.VIDEO)
+                .setNumHands(2)
+                .setMinHandDetectionConfidence(0.45f)
+                .setMinHandPresenceConfidence(0.45f)
+                .setMinTrackingConfidence(0.45f)
+                .build()
+        }
+        landmarker = try {
+            HandLandmarker.createFromOptions(context, createOptions(useGpu = true))
+        } catch (_: Exception) {
+            HandLandmarker.createFromOptions(context, createOptions(useGpu = false))
+        }
     }
 
     fun setRotationAdjustmentDegrees(degrees: Int) {
