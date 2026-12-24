@@ -447,7 +447,6 @@ class MainActivity : AppCompatActivity() {
         val now = android.os.SystemClock.elapsedRealtime()
         // Two-hand control: the leftmost hand points, the rightmost hand confirms with a pinch.
         val validHands = hands.filter { it.size >= 21 }.sortedBy { it[9].first }
-        noteOverlay.updateHands(validHands)
         if (handOverlay.menuVisible && validHands.size >= 2) {
             val pointerHand = validHands.first()
             val confirmHand = validHands.last()
@@ -772,6 +771,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (!handTrackingEnabled) return@runOnUiThread
                         handOverlay.updateHands(hands)
+                        noteOverlay.updateHands(hands)
                         updatePalmMenuGesture(hands)
                         val found = hands.isNotEmpty()
                         handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
