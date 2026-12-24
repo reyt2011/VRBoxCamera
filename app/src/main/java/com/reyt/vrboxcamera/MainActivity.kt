@@ -847,7 +847,8 @@ class MainActivity : AppCompatActivity() {
                             camera2HandReader?.surface?.let { addTarget(it) }
                             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                        }.build()
+                            set(CaptureRequest.FLASH_MODE, if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                        }.also { directRequest = it }.build()
                         session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
                         recorder.start()
                         camera2RecordingActive = true
