@@ -2,26 +2,52 @@ package com.reyt.vrboxcamera
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
 import android.view.View
 
-/** Draws the detected 21-point hand skeleton over both duplicated VR eye images. */
+/**
+ * Stylized 2.5D hand model driven by the live 21 MediaPipe landmarks.
+ * Each finger has its own color; rounded tapered-looking segments, shaded joints
+ * and a translucent palm make it read as a small 3D hand instead of a wire skeleton.
+ * The same model is drawn in both stereo eye regions.
+ */
 class HandTrackingOverlay(context: Context) : View(context) {
     init {
-        // Draw the live hand skeleton and gesture cursor above the note/browser surfaces.
         elevation = 12f * resources.displayMetrics.density
     }
+
     @Volatile private var hands: List<TrackedHand> = emptyList()
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF35F2A0.toInt()
-        strokeWidth = 3.5f
+
+    private val fingerColors = intArrayOf(
+        0xFFFFB74D.toInt(), // thumb - orange
+        0xFF42A5F5.toInt(), // index - blue
+        0xFF66BB6A.toInt(), // middle - green
+        0xFFAB7CFA.toInt(), // ring - violet
+        0xFFEF668C.toInt()  // little - pink
+    )
+    private val bonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
-    private val pointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFD84D.toInt()
-        style = Paint.Style.FILL
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
+    private val jointPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val palmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val palmOutline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = 0xCCDAF3FF.toInt()
+    }
+    private val menuPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
     var menuVisible = false
         set(value) { field = value; invalidate() }
     var torchEnabled = false
@@ -30,10 +56,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
         set(value) { field = value; invalidate() }
     var pinching = false
         set(value) { field = value; invalidate() }
-    private val menuPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    // The preview is letterboxed to 16:9 inside each eye. Keep the menu inside
-    // that actual image area rather than positioning it in the black bars.
     private fun menuBounds(): FloatArray {
         val eyeWidth = (width / 2f).coerceAtLeast(1f)
         val h = height.toFloat().coerceAtLeast(1f)
@@ -58,21 +81,103 @@ class HandTrackingOverlay(context: Context) : View(context) {
     fun menuHit(point: Pair<Float, Float>): Int {
         val b = menuBounds()
         if (point.second !in b[12]..b[13]) return -1
-        for (button in 0..5) {
-            if (point.first in b[button * 2]..b[button * 2 + 1]) return button
-        }
+        for (button in 0..5) if (point.first in b[button * 2]..b[button * 2 + 1]) return button
         return -1
     }
-
-    private val bones = arrayOf(
-        intArrayOf(0,1,2,3,4), intArrayOf(0,5,6,7,8),
-        intArrayOf(5,9,10,11,12), intArrayOf(9,13,14,15,16),
-        intArrayOf(13,17,18,19,20), intArrayOf(0,17)
-    )
 
     fun updateHands(value: List<TrackedHand>) {
         hands = value
         postInvalidateOnAnimation()
+    }
+
+    private fun drawFinger(canvas: Canvas, points: List<Pair<Float, Float>>, indices: IntArray,
+                           color: Int, eyeOffset: Float, eyeWidth: Float, contentW: Float,
+                           contentH: Float, baseThickness: Float) {
+        fun sx(i: Int) = eyeOffset + contentW / 2f + (points[i].first - 0.5f) * contentW
+        fun sy(i: Int) = height / 2f + (points[i].second - 0.5f) * contentH
+
+        for (segment in 0 until indices.size - 1) {
+            val a = indices[segment]
+            val b = indices[segment + 1]
+            val ax = sx(a); val ay = sy(a); val bx = sx(b); val by = sy(b)
+            val widthFactor = when (segment) { 0 -> 1.0f; 1 -> .78f; else -> .62f }
+            val stroke = baseThickness * widthFactor
+            bonePaint.strokeWidth = stroke
+            bonePaint.shader = LinearGradient(ax, ay, bx, by,
+                lighten(color, 1.20f), color, Shader.TileMode.CLAMP)
+            canvas.drawLine(ax, ay, bx, by, bonePaint)
+            bonePaint.shader = null
+
+            // Narrow highlight along the upper edge creates a rounded, 3D tube effect.
+            highlightPaint.strokeWidth = maxOf(1.5f, stroke * .20f)
+            highlightPaint.color = 0x99FFFFFF.toInt()
+            canvas.drawLine(ax - stroke * .10f, ay - stroke * .10f,
+                bx - stroke * .10f, by - stroke * .10f, highlightPaint)
+
+            val jointRadius = stroke * if (segment == 0) .43f else .34f
+            jointPaint.shader = LinearGradient(ax - jointRadius, ay - jointRadius,
+                ax + jointRadius, ay + jointRadius,
+                lighten(color, 1.35f), darken(color, .72f), Shader.TileMode.CLAMP)
+            canvas.drawCircle(ax, ay, jointRadius, jointPaint)
+            jointPaint.shader = null
+        }
+        val tip = indices.last()
+        val tx = sx(tip); val ty = sy(tip)
+        val radius = baseThickness * .28f
+        jointPaint.shader = LinearGradient(tx-radius, ty-radius, tx+radius, ty+radius,
+            lighten(color, 1.3f), darken(color, .7f), Shader.TileMode.CLAMP)
+        canvas.drawCircle(tx, ty, radius, jointPaint)
+        jointPaint.shader = null
+    }
+
+    private fun lighten(color: Int, factor: Float): Int {
+        val r = (((color shr 16) and 255) * factor).toInt().coerceAtMost(255)
+        val g = (((color shr 8) and 255) * factor).toInt().coerceAtMost(255)
+        val b = ((color and 255) * factor).toInt().coerceAtMost(255)
+        return (color and -0x1000000) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun darken(color: Int, factor: Float): Int {
+        val r = (((color shr 16) and 255) * factor).toInt()
+        val g = (((color shr 8) and 255) * factor).toInt()
+        val b = ((color and 255) * factor).toInt()
+        return (color and -0x1000000) or (r shl 16) or (g shl 8) or b
+    }
+
+    private fun drawHandModel(canvas: Canvas, hand: List<Pair<Float, Float>>,
+                              eyeOffset: Float, eyeWidth: Float, contentW: Float, contentH: Float) {
+        if (hand.size < 21) return
+        fun x(i: Int) = eyeOffset + contentW / 2f + (hand[i].first - .5f) * contentW
+        fun y(i: Int) = height / 2f + (hand[i].second - .5f) * contentH
+
+        val palm = Path().apply {
+            moveTo(x(0), y(0))
+            lineTo(x(1), y(1)); lineTo(x(2), y(2)); lineTo(x(5), y(5))
+            lineTo(x(9), y(9)); lineTo(x(13), y(13)); lineTo(x(17), y(17))
+            close()
+        }
+        palmPaint.shader = LinearGradient(x(5), y(5), x(17), y(17),
+            0xDDA8D7E8.toInt(), 0xDD47677D.toInt(), Shader.TileMode.CLAMP)
+        canvas.drawPath(palm, palmPaint)
+        palmPaint.shader = null
+        palmOutline.strokeWidth = maxOf(2f, height * .003f)
+        canvas.drawPath(palm, palmOutline)
+
+        val thickness = maxOf(8f, height * .018f)
+        drawFinger(canvas, hand, intArrayOf(0, 1, 2, 3, 4), fingerColors[0], eyeOffset, eyeWidth, contentW, contentH, thickness * .78f)
+        drawFinger(canvas, hand, intArrayOf(0, 5, 6, 7, 8), fingerColors[1], eyeOffset, eyeWidth, contentW, contentH, thickness)
+        drawFinger(canvas, hand, intArrayOf(0, 9, 10, 11, 12), fingerColors[2], eyeOffset, eyeWidth, contentW, contentH, thickness * 1.08f)
+        drawFinger(canvas, hand, intArrayOf(0, 13, 14, 15, 16), fingerColors[3], eyeOffset, eyeWidth, contentW, contentH, thickness * .94f)
+        drawFinger(canvas, hand, intArrayOf(0, 17, 18, 19, 20), fingerColors[4], eyeOffset, eyeWidth, contentW, contentH, thickness * .78f)
+
+        // Raised knuckle caps finish the palm-to-finger joints.
+        for (i in intArrayOf(5, 9, 13, 17)) {
+            val radius = thickness * .43f
+            jointPaint.shader = LinearGradient(x(i)-radius, y(i)-radius, x(i)+radius, y(i)+radius,
+                0xFFF0FAFF.toInt(), 0xFF57758B.toInt(), Shader.TileMode.CLAMP)
+            canvas.drawCircle(x(i), y(i), radius, jointPaint)
+            jointPaint.shader = null
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -87,47 +192,27 @@ class HandTrackingOverlay(context: Context) : View(context) {
         val contentH = height * fitY
 
         for (tracked in hands) {
-            val hand = tracked.landmarks
-            if (hand.size < 21) continue
-            for (bone in bones) {
-                for (i in 0 until bone.size - 1) {
-                    val a = hand[bone[i]]
-                    val b = hand[bone[i + 1]]
-                    for (eye in 0..1) {
-                        val ax = eye * eyeWidth + contentW / 2f + (a.first - 0.5f) * contentW
-                        val ay = height / 2f + (a.second - 0.5f) * contentH
-                        val bx = eye * eyeWidth + contentW / 2f + (b.first - 0.5f) * contentW
-                        val by = height / 2f + (b.second - 0.5f) * contentH
-                        canvas.drawLine(ax, ay, bx, by, linePaint)
-                    }
-                }
-            }
-            for (point in hand) {
-                for (eye in 0..1) {
-                    val x = eye * eyeWidth + contentW / 2f + (point.first - 0.5f) * contentW
-                    val y = height / 2f + (point.second - 0.5f) * contentH
-                    canvas.drawCircle(x, y, 5f, pointPaint)
-                }
+            if (tracked.landmarks.size < 21) continue
+            for (eye in 0..1) {
+                drawHandModel(canvas, tracked.landmarks, eye * eyeWidth, eyeWidth, contentW, contentH)
             }
         }
 
         if (!menuVisible && cursor != null) {
-            val p = menuPaint
             val c = cursor!!
             for (eye in 0..1) {
                 val cx = eye * eyeWidth + c.first * eyeWidth
                 val cy = c.second * height
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = 3f
-                p.color = if (pinching) 0xFFFFD84D.toInt() else 0xFFFFFFFF.toInt()
-                canvas.drawCircle(cx, cy, height * 0.018f, p)
-                p.style = Paint.Style.FILL
-                canvas.drawCircle(cx, cy, height * 0.005f, p)
+                menuPaint.style = Paint.Style.STROKE
+                menuPaint.strokeWidth = 3f
+                menuPaint.color = if (pinching) 0xFFFFD84D.toInt() else 0xFFFFFFFF.toInt()
+                canvas.drawCircle(cx, cy, height * .018f, menuPaint)
+                menuPaint.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy, height * .005f, menuPaint)
             }
         }
 
         if (menuVisible) {
-            val p = menuPaint
             val c = cursor
             val b = menuBounds()
             val hit = c?.let { menuHit(it) } ?: -1
@@ -139,24 +224,24 @@ class HandTrackingOverlay(context: Context) : View(context) {
                     val right = offset + eyeWidth * b[button * 2 + 1]
                     val top = height * b[12]
                     val bottom = height * b[13]
-                    p.style = Paint.Style.FILL
-                    p.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
-                    canvas.drawRoundRect(left, top, right, bottom, height * 0.018f, height * 0.018f, p)
-                    p.color = 0xFFFFFFFF.toInt()
-                    p.textAlign = Paint.Align.CENTER
-                    p.textSize = minOf(eyeWidth * 0.020f, height * 0.024f)
-                    p.isFakeBoldText = true
-                    canvas.drawText(labels[button], (left + right) / 2f, (top + bottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
+                    menuPaint.style = Paint.Style.FILL
+                    menuPaint.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
+                    canvas.drawRoundRect(left, top, right, bottom, height * .018f, height * .018f, menuPaint)
+                    menuPaint.color = 0xFFFFFFFF.toInt()
+                    menuPaint.textAlign = Paint.Align.CENTER
+                    menuPaint.textSize = minOf(eyeWidth * .020f, height * .024f)
+                    menuPaint.isFakeBoldText = true
+                    canvas.drawText(labels[button], (left + right) / 2f, (top + bottom) / 2f - (menuPaint.ascent() + menuPaint.descent()) / 2f, menuPaint)
                 }
                 if (c != null) {
                     val x = offset + c.first * eyeWidth
                     val y = c.second * height
-                    p.style = Paint.Style.STROKE
-                    p.strokeWidth = 3f
-                    p.color = if (pinching) 0xFFFFD84D.toInt() else 0xFFFFFFFF.toInt()
-                    canvas.drawCircle(x, y, height * 0.018f, p)
-                    p.style = Paint.Style.FILL
-                    canvas.drawCircle(x, y, height * 0.005f, p)
+                    menuPaint.style = Paint.Style.STROKE
+                    menuPaint.strokeWidth = 3f
+                    menuPaint.color = if (pinching) 0xFFFFD84D.toInt() else 0xFFFFFFFF.toInt()
+                    canvas.drawCircle(x, y, height * .018f, menuPaint)
+                    menuPaint.style = Paint.Style.FILL
+                    canvas.drawCircle(x, y, height * .005f, menuPaint)
                 }
             }
         }
