@@ -94,7 +94,7 @@ class HandDataset(Dataset):
         if self.augment and random.random() < 0.6:
             image = ImageEnhance.Brightness(image).enhance(random.uniform(0.75, 1.25))
             image = ImageEnhance.Contrast(image).enhance(random.uniform(0.8, 1.2))
-        pixels = torch.from_numpy(np.asarray(image, dtype=np.float32) / 255.0).permute(2, 0, 1)
+        pixels = torch.from_numpy(np.asarray(image, dtype=np.float32).copy() / 255.0).permute(2, 0, 1)
         heat, weights, presence, side = make_targets(hands)
         return (pixels, torch.from_numpy(heat), torch.from_numpy(weights),
                 torch.from_numpy(presence), torch.from_numpy(side))
@@ -108,6 +108,7 @@ def main():
     parser.add_argument("--lr", type=float, default=2e-4)
     parser.add_argument("--output", type=Path, default=Path("vrbox_hand_ai.pt"))
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--imagenet-init", action="store_true", help="Initialize MobileNetV3 with generic ImageNet weights.")
     args = parser.parse_args()
 
     torch.manual_seed(42)
@@ -119,7 +120,7 @@ def main():
         raise SystemExit("Annotation file contains no samples.")
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True,
                         num_workers=args.workers, pin_memory=device.type == "cuda")
-    model = VRBoxHandAI().to(device)
+    model = VRBoxHandAI(imagenet_init=args.imagenet_init).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     heat_fn, presence_fn, side_fn = nn.MSELoss(reduction="none"), nn.BCEWithLogitsLoss(), nn.BCEWithLogitsLoss(reduction="none")
 
