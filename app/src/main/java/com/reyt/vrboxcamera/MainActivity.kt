@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordDot: View
     private lateinit var handTrackingButton: Button
     private lateinit var handOverlay: HandTrackingOverlay
+    private lateinit var noteOverlay: NoteOverlay
     private lateinit var handTrackingStatus: TextView
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -157,6 +158,8 @@ class MainActivity : AppCompatActivity() {
         previewArea.addView(stereoPreview, FrameLayout.LayoutParams(-1, -1))
         handOverlay = HandTrackingOverlay(this).apply { isClickable = false }
         previewArea.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
+        noteOverlay = NoteOverlay(this).apply { isClickable = false }
+        previewArea.addView(noteOverlay, FrameLayout.LayoutParams(-1, -1))
         handTrackingStatus = TextView(this).apply {
             text = "РУКА НЕ НАЙДЕНА"
             textSize = 11f
@@ -442,30 +445,29 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val now = android.os.SystemClock.elapsedRealtime()
-        // Use the same hand for cursor and pinch; release before the next click.
-        val hand = hands.firstOrNull { it.size >= 21 }
-        if (handOverlay.menuVisible && hand != null) {
-            fun dist(a: Int, b: Int): Float {
+        // Two-hand control: the leftmost hand points, the rightmost hand confirms with a pinch.
+        val validHands = hands.filter { it.size >= 21 }.sortedBy { it[9].first }
+        noteOverlay.updateHands(validHands)
+        if (handOverlay.menuVisible && validHands.size >= 2) {
+            val pointerHand = validHands.first()
+            val confirmHand = validHands.last()
+            fun distance(hand: List<Pair<Float, Float>>, a: Int, b: Int): Float {
                 val dx = hand[a].first - hand[b].first
                 val dy = hand[a].second - hand[b].second
                 return kotlin.math.sqrt(dx * dx + dy * dy)
             }
-            val scale = dist(0, 9).coerceAtLeast(0.025f)
-            val ratio = dist(4, 8) / scale
-            val point = handOverlay.toEyePoint(hand[8])
+            val ratio = distance(confirmHand, 4, 8) / distance(confirmHand, 0, 9).coerceAtLeast(0.025f)
+            val point = handOverlay.toEyePoint(pointerHand[8])
             handOverlay.cursor = point
             handOverlay.pinching = ratio < 0.30f
             if (ratio > 0.48f) pinchArmed = true
             if (ratio < 0.30f && pinchArmed) {
                 pinchArmed = false
                 when (handOverlay.menuHit(point)) {
-                    0 -> {
-                        handOverlay.menuVisible = false
-                        if (recordingActive) stopRecording()
-                        return
-                    }
+                    0 -> { handOverlay.menuVisible = false; if (recordingActive) stopRecording(); return }
                     1 -> toggleTorch()
-                    2 -> { handOverlay.menuVisible = false; handOverlay.cursor = null; handOverlay.pinching = false; return }
+                    2 -> { noteOverlay.visible = true; handOverlay.menuVisible = false; return }
+                    3 -> { handOverlay.menuVisible = false; handOverlay.cursor = null; handOverlay.pinching = false; return }
                 }
             }
         } else {
@@ -473,7 +475,7 @@ class MainActivity : AppCompatActivity() {
             handOverlay.pinching = false
             pinchArmed = false
         }
-        val open = hands.any { isOpenPalm(it) }
+        val open = validHands.size >= 2 && isOpenPalm(validHands.first()) && isOpenPalm(validHands.last())
         if (!open) {
             palmHoldStartedMs = 0L
             if (palmReleaseStartedMs == 0L) palmReleaseStartedMs = now
@@ -484,7 +486,6 @@ class MainActivity : AppCompatActivity() {
         if (palmGestureLatched) return
         if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
         if (now - palmHoldStartedMs >= 2000L) {
-            // An open palm only opens the menu. It never closes an already open menu.
             handOverlay.menuVisible = true
             pinchArmed = false
             palmGestureLatched = true
@@ -650,6 +651,7 @@ class MainActivity : AppCompatActivity() {
             try { camera2HandReader?.close() } catch (_: Exception) {}
             camera2HandReader = null
             handOverlay.updateHands(emptyList())
+            noteOverlay.updateHands(emptyList())
             handTrackingStatus.visibility = View.GONE
             handTrackingButton.text = "✋  ПРОВЕРКА РУК"
             if (usingDirectCamera2 && camera2PreviewDevice != null && camera2PreviewSurface != null) {
@@ -668,6 +670,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (!handTrackingEnabled) return@runOnUiThread
                         handOverlay.updateHands(hands)
+                        noteOverlay.updateHands(hands)
                         updatePalmMenuGesture(hands)
                         val found = hands.isNotEmpty()
                         handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
