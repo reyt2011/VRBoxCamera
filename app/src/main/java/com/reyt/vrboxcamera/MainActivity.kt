@@ -66,7 +66,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordingMenu: LinearLayout
     private lateinit var torchButton: Button
     private var torchOn = false
-    private var pinchArmed = false
+    private val menuPinchArmedHands = mutableSetOf<Int>()
     private var palmHoldStartedMs = 0L
     private var palmReleaseStartedMs = 0L
     private var palmGestureLatched = false
@@ -447,13 +447,12 @@ class MainActivity : AppCompatActivity() {
             var selected = false
             var shownCursor: Pair<Float, Float>? = null
             var shownPinch = false
-            for (hand in validHands) {
+            for ((handIndex, hand) in validHands.withIndex()) {
                 val ratio = distance(hand, 4, 8) / distance(hand, 0, 9).coerceAtLeast(0.025f)
                 val point = handOverlay.toEyePoint(hand[8])
                 if (shownCursor == null) { shownCursor = point; shownPinch = ratio < 0.30f }
-                if (ratio > 0.48f) pinchArmed = true
-                if (ratio < 0.30f && pinchArmed) {
-                    pinchArmed = false
+                if (ratio > 0.48f) menuPinchArmedHands.add(handIndex)
+                if (ratio < 0.30f && menuPinchArmedHands.remove(handIndex)) {
                     when (handOverlay.menuHit(point)) {
                         0 -> { handOverlay.menuVisible = false; if (recordingActive) stopRecording(); selected = true }
                         1 -> { toggleTorch(); selected = true }
@@ -468,7 +467,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             handOverlay.cursor = null
             handOverlay.pinching = false
-            pinchArmed = false
+            menuPinchArmedHands.clear()
         }
         val open = validHands.any { isOpenPalm(it) }
         if (!open) {
