@@ -1,0 +1,23 @@
+name: VRBox Hand AI checks
+
+on:
+  push:
+    branches: [main, 'fix/stream-connection-audit']
+    paths:
+      - 'ml/vrbox_hand_ai/**'
+      - '.github/workflows/hand-ai.yml'
+  pull_request:
+    paths:
+      - 'ml/vrbox_hand_ai/**'
+      - '.github/workflows/hand-ai.yml'
+
+jobs:
+  python-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check Python syntax
+        run: python -m compileall -q ml/vrbox_hand_ai
