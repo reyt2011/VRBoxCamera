@@ -48,18 +48,18 @@ class HandTrackingOverlay(context: Context) : View(context) {
                     val a = hand[bone[i]]
                     val b = hand[bone[i + 1]]
                     for (eye in 0..1) {
-                        val ax = eye * eyeWidth + contentW / 2f + (0.5f - a.first) * contentW
-                        val ay = height / 2f + (0.5f - a.second) * contentH
-                        val bx = eye * eyeWidth + contentW / 2f + (0.5f - b.first) * contentW
-                        val by = height / 2f + (0.5f - b.second) * contentH
+                        val ax = eye * eyeWidth + contentW / 2f + (a.first - 0.5f) * contentW
+                        val ay = height / 2f + (a.second - 0.5f) * contentH
+                        val bx = eye * eyeWidth + contentW / 2f + (b.first - 0.5f) * contentW
+                        val by = height / 2f + (b.second - 0.5f) * contentH
                         canvas.drawLine(ax, ay, bx, by, linePaint)
                     }
                 }
             }
             for (point in hand) {
                 for (eye in 0..1) {
-                    val x = eye * eyeWidth + contentW / 2f + (0.5f - point.first) * contentW
-                    val y = height / 2f + (0.5f - point.second) * contentH
+                    val x = eye * eyeWidth + contentW / 2f + (point.first - 0.5f) * contentW
+                    val y = height / 2f + (point.second - 0.5f) * contentH
                     canvas.drawCircle(x, y, 5f, pointPaint)
                 }
             }
