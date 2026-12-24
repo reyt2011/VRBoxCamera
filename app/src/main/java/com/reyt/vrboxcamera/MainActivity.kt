@@ -39,6 +39,9 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Camera
 import androidx.camera.core.Preview
+import androidx.camera.core.ImageAnalysis
+import android.util.Size
+import java.util.concurrent.Executors
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.MediaStoreOutputOptions
@@ -68,8 +71,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var controlsPanel: LinearLayout
     private lateinit var controlsScroll: ScrollView
     private lateinit var recordDot: View
+    private lateinit var handTrackingButton: Button
+    private lateinit var handOverlay: HandTrackingOverlay
+    private lateinit var handTrackingStatus: TextView
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var handAnalysis: ImageAnalysis? = null
+    private var handAnalyzer: HandLandmarkAnalyzer? = null
+    private val handExecutor = Executors.newSingleThreadExecutor()
+    private var handTrackingEnabled = false
     private var boundCamera: Camera? = null
     private var wideMode = false
     private data class WideCameraTarget(val logicalCameraId: String, val physicalCameraId: String?, val focalLength: Float)
@@ -126,6 +136,18 @@ class MainActivity : AppCompatActivity() {
         }
         stereoPreview = StereoPreviewView(this)
         previewArea.addView(stereoPreview, FrameLayout.LayoutParams(-1, -1))
+        handOverlay = HandTrackingOverlay(this).apply { isClickable = false }
+        previewArea.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
+        handTrackingStatus = TextView(this).apply {
+            text = "РУКА НЕ НАЙДЕНА"
+            textSize = 11f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(0xCC7A2630.toInt(), 10)
+            visibility = View.GONE
+        }
+        previewArea.addView(handTrackingStatus, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = dp(12); leftMargin = dp(12) })
         val indicatorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = false }
         recordDot = View(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFF303B.toInt()) }
@@ -189,6 +211,14 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
         controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
+
+        handTrackingButton = Button(this).apply {
+            text = "✋  ПРОВЕРКА РУК"
+            textSize = 11f
+            setOnClickListener { toggleHandTracking() }
+        }
+        styleButton(handTrackingButton, 0xFF214A43.toInt(), 0xFFB8FFE6.toInt(), 12)
+        controlsPanel.addView(handTrackingButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
         zoomButton = Button(this).apply { text = "1.0x"; visibility = View.GONE }
         controlsPanel.addView(zoomButton, LinearLayout.LayoutParams(-1, dp(1)))
@@ -364,7 +394,15 @@ class MainActivity : AppCompatActivity() {
                 val single = previewBuilder.build().also {
                     it.setSurfaceProvider(stereoPreview.surfaceProvider)
                 }
-                boundCamera = provider.bindToLifecycle(this, selector, single, capture)
+                val analysis = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(640, 360))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                handAnalysis?.clearAnalyzer()
+                handAnalyzer?.close()
+                handAnalysis = analysis
+                if (handTrackingEnabled) attachHandAnalyzer(analysis)
+                boundCamera = provider.bindToLifecycle(this, selector, single, capture, analysis)
                 videoCapture = capture
                 syncZoomSlider()
                 if (wideMode && !frontCamera) {
@@ -391,6 +429,66 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+
+
+    private fun toggleHandTracking() {
+        handTrackingEnabled = !handTrackingEnabled
+        if (handTrackingEnabled) {
+            val analysis = handAnalysis
+            if (analysis == null || usingDirectCamera2) {
+                handTrackingEnabled = false
+                Toast.makeText(this, "Для проверки рук выбери обычную камеру CameraX, не скрытый ID.", Toast.LENGTH_LONG).show()
+                return
+            }
+            attachHandAnalyzer(analysis)
+            handTrackingButton.text = "✕  ВЫКЛЮЧИТЬ ПРОВЕРКУ"
+            handTrackingStatus.visibility = View.VISIBLE
+            handTrackingStatus.text = "ИЩУ РУКУ…"
+            handTrackingStatus.background = rounded(0xCC8A641D.toInt(), 10)
+            status.text = "ПРОВЕРКА РАСПОЗНАВАНИЯ РУК ВКЛЮЧЕНА"
+        } else {
+            handAnalysis?.clearAnalyzer()
+            handAnalyzer?.close()
+            handAnalyzer = null
+            handOverlay.updateHands(emptyList())
+            handTrackingStatus.visibility = View.GONE
+            handTrackingButton.text = "✋  ПРОВЕРКА РУК"
+            status.text = "ПРОВЕРКА РУК ВЫКЛЮЧЕНА"
+        }
+    }
+
+    private fun attachHandAnalyzer(analysis: ImageAnalysis) {
+        try {
+            handAnalyzer?.close()
+            val analyzer = HandLandmarkAnalyzer(
+                this,
+                onHands = { hands ->
+                    runOnUiThread {
+                        if (!handTrackingEnabled) return@runOnUiThread
+                        handOverlay.updateHands(hands)
+                        val found = hands.isNotEmpty()
+                        handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
+                        handTrackingStatus.background = rounded(if (found) 0xCC176B4B.toInt() else 0xCC7A2630.toInt(), 10)
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        if (handTrackingEnabled) {
+                            handTrackingStatus.text = "ОШИБКА: ${message.take(48)}"
+                            handTrackingStatus.background = rounded(0xCC7A2630.toInt(), 10)
+                        }
+                    }
+                }
+            )
+            handAnalyzer = analyzer
+            analysis.setAnalyzer(handExecutor, analyzer)
+        } catch (e: Exception) {
+            handTrackingEnabled = false
+            handTrackingButton.text = "✋  ПРОВЕРКА РУК"
+            handTrackingStatus.text = "ОШИБКА ЗАПУСКА МОДЕЛИ"
+            status.text = "Ошибка распознавания: ${e.localizedMessage ?: "неизвестно"}"
+        }
+    }
 
     private fun syncZoomSlider() {
         val state = boundCamera?.cameraInfo?.zoomState?.value ?: return
@@ -1110,6 +1208,9 @@ class MainActivity : AppCompatActivity() {
         countdownTimer?.cancel()
         recording?.stop()
         closeDirectCamera2Preview()
+        handAnalysis?.clearAnalyzer()
+        handAnalyzer?.close()
+        handExecutor.shutdown()
         cameraProvider?.unbindAll()
         super.onDestroy()
     }
