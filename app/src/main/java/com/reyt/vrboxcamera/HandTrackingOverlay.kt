@@ -27,6 +27,20 @@ class HandTrackingOverlay(context: Context) : View(context) {
     var pinching = false
         set(value) { field = value; invalidate() }
     private val menuPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // The preview is letterboxed to 16:9 inside each eye. Keep the menu inside
+    // that actual image area rather than positioning it in the black bars.
+    private fun menuBounds(): FloatArray {
+        val eyeWidth = (width / 2f).coerceAtLeast(1f)
+        val h = height.toFloat().coerceAtLeast(1f)
+        val targetAspect = eyeWidth / h
+        val sourceAspect = 16f / 9f
+        val fitY = if (targetAspect > sourceAspect) 1f else targetAspect / sourceAspect
+        val top = 0.5f + fitY * 0.14f
+        val bottom = 0.5f + fitY * 0.46f
+        return floatArrayOf(0.23f, 0.35f, 0.37f, 0.49f, 0.51f, 0.63f, 0.65f, 0.77f, top, bottom)
+    }
+
     fun toEyePoint(point: Pair<Float, Float>): Pair<Float, Float> {
         val eyeWidth = (width / 2f).coerceAtLeast(1f)
         val h = height.toFloat().coerceAtLeast(1f)
@@ -36,16 +50,16 @@ class HandTrackingOverlay(context: Context) : View(context) {
         val fitY = if (targetAspect > sourceAspect) 1f else targetAspect / sourceAspect
         return Pair(0.5f + (point.first - 0.5f) * fitX, 0.5f + (point.second - 0.5f) * fitY)
     }
+
     fun menuHit(point: Pair<Float, Float>): Int {
-        if (point.second !in 0.84f..0.94f) return -1
-        return when (point.first) {
-            in 0.17f..0.32f -> 0
-            in 0.34f..0.49f -> 1
-            in 0.51f..0.66f -> 2
-            in 0.68f..0.83f -> 3
-            else -> -1
+        val b = menuBounds()
+        if (point.second !in b[8]..b[9]) return -1
+        for (button in 0..3) {
+            if (point.first in b[button * 2]..b[button * 2 + 1]) return button
         }
+        return -1
     }
+
     private val bones = arrayOf(
         intArrayOf(0,1,2,3,4), intArrayOf(0,5,6,7,8),
         intArrayOf(5,9,10,11,12), intArrayOf(9,13,14,15,16),
@@ -61,7 +75,6 @@ class HandTrackingOverlay(context: Context) : View(context) {
         super.onDraw(canvas)
         val eyeWidth = width / 2f
         if (eyeWidth <= 0f || height <= 0) return
-        // CameraX analysis targets 16:9. Match StereoPreviewView's contain/letterbox layout.
         val sourceAspect = 16f / 9f
         val targetAspect = eyeWidth / height.toFloat()
         val fitX = if (targetAspect > sourceAspect) sourceAspect / targetAspect else 1f
@@ -96,21 +109,22 @@ class HandTrackingOverlay(context: Context) : View(context) {
         if (menuVisible) {
             val p = menuPaint
             val c = cursor
+            val b = menuBounds()
             val hit = c?.let { menuHit(it) } ?: -1
             val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "✕")
             for (eye in 0..1) {
                 val offset = eye * eyeWidth
                 for (button in 0..3) {
-                    val left = offset + eyeWidth * (0.17f + button * 0.17f)
-                    val right = offset + eyeWidth * (0.32f + button * 0.17f)
-                    val top = height * 0.84f
-                    val bottom = height * 0.94f
+                    val left = offset + eyeWidth * b[button * 2]
+                    val right = offset + eyeWidth * b[button * 2 + 1]
+                    val top = height * b[8]
+                    val bottom = height * b[9]
                     p.style = Paint.Style.FILL
                     p.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
-                    canvas.drawRoundRect(left, top, right, bottom, height * 0.020f, height * 0.020f, p)
+                    canvas.drawRoundRect(left, top, right, bottom, height * 0.018f, height * 0.018f, p)
                     p.color = 0xFFFFFFFF.toInt()
                     p.textAlign = Paint.Align.CENTER
-                    p.textSize = minOf(eyeWidth * 0.024f, height * 0.030f)
+                    p.textSize = minOf(eyeWidth * 0.020f, height * 0.024f)
                     p.isFakeBoldText = true
                     canvas.drawText(labels[button], (left + right) / 2f, (top + bottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
                 }
