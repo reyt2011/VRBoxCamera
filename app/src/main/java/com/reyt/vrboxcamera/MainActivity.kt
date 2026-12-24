@@ -623,6 +623,7 @@ class MainActivity : AppCompatActivity() {
         browserVisible = show
         browserLayer.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
+            browserPages.forEach { it.onResume() }
             noteOverlay.visible = false
             handOverlay.menuVisible = false
             if (browserPages.all { it.url == null }) {
