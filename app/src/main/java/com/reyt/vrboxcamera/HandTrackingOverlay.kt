@@ -37,12 +37,12 @@ class HandTrackingOverlay(context: Context) : View(context) {
         return Pair(0.5f + (point.first - 0.5f) * fitX, 0.5f + (point.second - 0.5f) * fitY)
     }
     fun menuHit(point: Pair<Float, Float>): Int {
-        if (point.second !in 0.82f..0.96f) return -1
+        if (point.second !in 0.84f..0.94f) return -1
         return when (point.first) {
-            in 0.10f..0.29f -> 0
-            in 0.31f..0.50f -> 1
-            in 0.52f..0.71f -> 2
-            in 0.73f..0.92f -> 3
+            in 0.17f..0.32f -> 0
+            in 0.34f..0.49f -> 1
+            in 0.51f..0.66f -> 2
+            in 0.68f..0.83f -> 3
             else -> -1
         }
     }
@@ -101,16 +101,16 @@ class HandTrackingOverlay(context: Context) : View(context) {
             for (eye in 0..1) {
                 val offset = eye * eyeWidth
                 for (button in 0..3) {
-                    val left = offset + eyeWidth * (0.10f + button * 0.21f)
-                    val right = offset + eyeWidth * (0.29f + button * 0.21f)
-                    val top = height * 0.82f
-                    val bottom = height * 0.96f
+                    val left = offset + eyeWidth * (0.17f + button * 0.17f)
+                    val right = offset + eyeWidth * (0.32f + button * 0.17f)
+                    val top = height * 0.84f
+                    val bottom = height * 0.94f
                     p.style = Paint.Style.FILL
                     p.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
                     canvas.drawRoundRect(left, top, right, bottom, height * 0.020f, height * 0.020f, p)
                     p.color = 0xFFFFFFFF.toInt()
                     p.textAlign = Paint.Align.CENTER
-                    p.textSize = minOf(eyeWidth * 0.030f, height * 0.036f)
+                    p.textSize = minOf(eyeWidth * 0.024f, height * 0.030f)
                     p.isFakeBoldText = true
                     canvas.drawText(labels[button], (left + right) / 2f, (top + bottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
                 }
