@@ -1,3 +1,5 @@
+import java.net.URL
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -52,7 +54,7 @@ val downloadHandModel by tasks.registering {
         val target = handModel.asFile
         if (!target.exists()) {
             target.parentFile.mkdirs()
-            val url = java.net.URL("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task")
+            val url = URL("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task")
             url.openStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
         }
     }
