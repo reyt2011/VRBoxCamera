@@ -204,14 +204,6 @@ class MainActivity : AppCompatActivity() {
         }
         controlsPanel.addView(subtitle, LinearLayout.LayoutParams(-1, dp(18)))
 
-        cameraButton = Button(this).apply {
-            text = "↻  СМЕНИТЬ КАМЕРУ"
-            textSize = 11f
-            setOnClickListener { showCameraPicker() }
-        }
-        styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
-        controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
-
         handTrackingButton = Button(this).apply {
             text = "✋  ПРОВЕРКА РУК"
             textSize = 11f
@@ -219,6 +211,14 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(handTrackingButton, 0xFF214A43.toInt(), 0xFFB8FFE6.toInt(), 12)
         controlsPanel.addView(handTrackingButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
+
+        cameraButton = Button(this).apply {
+            text = "↻  СМЕНИТЬ КАМЕРУ"
+            textSize = 11f
+            setOnClickListener { showCameraPicker() }
+        }
+        styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
+        controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
 
         zoomButton = Button(this).apply { text = "1.0x"; visibility = View.GONE }
         controlsPanel.addView(zoomButton, LinearLayout.LayoutParams(-1, dp(1)))
