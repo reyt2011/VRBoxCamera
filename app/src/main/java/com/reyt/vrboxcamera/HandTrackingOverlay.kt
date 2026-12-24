@@ -110,6 +110,21 @@ class HandTrackingOverlay(context: Context) : View(context) {
             }
         }
 
+        if (!menuVisible && cursor != null) {
+            val p = menuPaint
+            val c = cursor!!
+            for (eye in 0..1) {
+                val cx = eye * eyeWidth + c.first * eyeWidth
+                val cy = c.second * height
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 3f
+                p.color = if (pinching) 0xFFFFD84D.toInt() else 0xFFFFFFFF.toInt()
+                canvas.drawCircle(cx, cy, height * 0.018f, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy, height * 0.005f, p)
+            }
+        }
+
         if (menuVisible) {
             val p = menuPaint
             val c = cursor
