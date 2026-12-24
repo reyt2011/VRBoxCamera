@@ -434,15 +434,17 @@ class MainActivity : AppCompatActivity() {
                 val dy = points[a].second - points[b].second
                 return kotlin.math.sqrt(dx * dx + dy * dy)
             }
-            // Four extended fingers, with straight middle joints. Thumb may vary.
-            return listOf(5, 9, 13, 17).all { base ->
-                val proximal = distance(base, base + 1)
-                val distal = distance(base + 1, base + 3)
-                val straight = distance(base, base + 3)
-                proximal > 0.008f && distal > 0.008f &&
-                    straight > (proximal + distal) * 0.85f &&
-                    distance(0, base + 3) > distance(0, base + 1) * 1.12f
+            // Tolerant open-palm check: require at least three fingers extended.
+            // Avoid strict joint-straightness checks, which flicker with camera angle
+            // and hand rotation in the headset.
+            val extended = listOf(5, 9, 13, 17).count { base ->
+                val tipFromWrist = distance(0, base + 3)
+                val jointFromWrist = distance(0, base + 2)
+                val baseFromWrist = distance(0, base)
+                tipFromWrist > baseFromWrist * 1.18f &&
+                    tipFromWrist > jointFromWrist * 1.06f
             }
+            return extended >= 3
         }
         val now = android.os.SystemClock.elapsedRealtime()
         // Two-hand control: the leftmost hand points, the rightmost hand confirms with a pinch.
