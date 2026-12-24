@@ -573,30 +573,35 @@ class MainActivity : AppCompatActivity() {
 
     // Any detected hand can open the menu and operate it independently.
     // Hold one open palm briefly; use that same hand to point and pinch.
+    private var palmContactCandidate = -1
+    private var palmContactFrames = 0
+    private var palmContactLatched = false
+    private var palmPressedButton = -1
+
     private fun updatePalmMenuGesture(hands: List<TrackedHand>) {
-        fun distance(hand: TrackedHand, a: Int, b: Int): Float {
-            val p = hand.landmarks
-            val dx = p[a].first - p[b].first; val dy = p[a].second - p[b].second
-            return kotlin.math.sqrt(dx * dx + dy * dy)
+        val valid = hands.filter {
+            it.isFullyReliable && it.handednessScore >= .60f &&
+                it.handedness == "LEFT" || it.isFullyReliable && it.handednessScore >= .60f && it.handedness == "RIGHT"
         }
-        fun pinchRatio(hand: TrackedHand) = distance(hand, 4, 8) / distance(hand, 0, 9).coerceAtLeast(.03f)
-        val valid = hands.filter { it.landmarks.size >= 21 }
-        val fists = valid.filter { it.gesture == "Closed_Fist" && it.gestureScore >= .72f }
+        val leftHand = valid.firstOrNull { it.handedness == "LEFT" }
+        val rightHand = valid.firstOrNull { it.handedness == "RIGHT" }
+        val fists = valid.filter { it.gesture == "Closed_Fist" && it.gestureScore >= .60f }
         val now = android.os.SystemClock.elapsedRealtime()
 
-        // Menu gesture is evaluated before browser/cube handlers, so those overlays
-        // cannot swallow the open-palm command. No canned classifier label is required.
-        val openPalm = valid.any { hand ->
-            listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18).count { (tip, pip) ->
-                distance(hand, tip, 0) > distance(hand, pip, 0) * 1.10f
-            } >= 4
-        }
-        if (openPalm) {
+        // Only a confidently tracked LEFT open palm can summon the palm-mounted menu.
+        val leftOpen = leftHand?.let { hand ->
+            hand.hasReliable(0, 5, 9, 13, 17, 8, 12, 16, 20) &&
+                listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18).count { (tip, pip) ->
+                    hand.distance(tip, 0) > hand.distance(pip, 0) * 1.10f
+                } >= 4
+        } == true
+
+        if (leftOpen) {
             palmReleaseStartedMs = 0L
             openPalmStableFrames++
             if (openPalmStableFrames >= 2 && !palmGestureLatched) {
                 if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
-                if (now - palmHoldStartedMs >= 850L) {
+                if (now - palmHoldStartedMs >= 650L) {
                     handOverlay.menuVisible = true
                     palmGestureLatched = true
                     palmHoldStartedMs = 0L
@@ -609,6 +614,72 @@ class MainActivity : AppCompatActivity() {
             if (palmReleaseStartedMs == 0L) palmReleaseStartedMs = now
             if (now - palmReleaseStartedMs >= 350L) palmGestureLatched = false
         }
+
+        // If the anchor palm disappears, hide the menu and cancel contact immediately.
+        if (handOverlay.menuVisible) {
+            if (leftHand == null || !leftHand.hasReliable(0, 5, 9, 17)) {
+                handOverlay.menuVisible = false
+                handOverlay.updatePalmMenu(null, -1)
+                palmContactCandidate = -1
+                palmContactFrames = 0
+                palmContactLatched = false
+                palmPressedButton = -1
+                return
+            }
+
+            // Right index fingertip must enter a button region on the left-palm projection.
+            // A stable two-frame contact is required; airborne pinch gestures are not used here.
+            val candidate = if (rightHand != null && rightHand.hasReliable(5, 6, 7, 8)) {
+                PalmMenuGeometry.buttonAt(leftHand, rightHand.landmarks[8])
+            } else -1
+
+            if (candidate < 0) {
+                palmContactCandidate = -1
+                palmContactFrames = 0
+                palmContactLatched = false
+                palmPressedButton = -1
+            } else {
+                if (candidate != palmContactCandidate) {
+                    palmContactCandidate = candidate
+                    palmContactFrames = 1
+                    palmContactLatched = false
+                } else {
+                    palmContactFrames++
+                }
+                if (palmContactFrames >= 2 && !palmContactLatched) {
+                    palmContactLatched = true
+                    palmPressedButton = candidate
+                    when (candidate) {
+                        0 -> {
+                            if (recordingActive) stopRecording()
+                            handOverlay.menuVisible = false
+                        }
+                        1 -> toggleTorch()
+                        2 -> { noteOverlay.visible = true; handOverlay.menuVisible = false }
+                        3 -> { toggleBrowser(true); handOverlay.menuVisible = false }
+                        4 -> { spatialCubeOverlay.visibleCube = !spatialCubeOverlay.visibleCube; handOverlay.menuVisible = false }
+                        5 -> handOverlay.menuVisible = false
+                    }
+                }
+            }
+            if (handOverlay.menuVisible) {
+                handOverlay.updatePalmMenu(leftHand, palmPressedButton)
+                handOverlay.cursor = null
+                handOverlay.pinching = false
+            } else {
+                handOverlay.updatePalmMenu(null, -1)
+                palmContactCandidate = -1
+                palmContactFrames = 0
+                palmContactLatched = false
+                palmPressedButton = -1
+            }
+            return
+        } else {
+            handOverlay.updatePalmMenu(null, -1)
+        }
+
+        fun pinchRatio(hand: TrackedHand): Float =
+            hand.distance(4, 8) / hand.distance(0, 9).coerceAtLeast(.03f)
 
         // Browser remains one stereo window; scale transforms the whole panel without relaying out its pages.
         if (browserVisible) {
@@ -707,34 +778,10 @@ class MainActivity : AppCompatActivity() {
             cubeDragPoint = point; handOverlay.cursor = point; handOverlay.pinching = false; return
         } else cubeDragPoint = null
 
-        if (handOverlay.menuVisible && valid.isNotEmpty()) {
-            var selected = false; var shownCursor: Pair<Float, Float>? = null; var shownPinch = false
-            for ((handIndex, hand) in valid.withIndex()) {
-                val ratio = pinchRatio(hand); val point = handOverlay.toEyePoint(hand.landmarks[8])
-                if (shownCursor == null) { shownCursor = point; shownPinch = ratio < .22f }
-                if (ratio > .48f) { menuPinchArmedHands.add(handIndex); menuPinchFrames[handIndex] = 0 }
-                if (ratio < .22f && handIndex in menuPinchArmedHands) {
-                    val stableFrames = (menuPinchFrames[handIndex] ?: 0) + 1
-                    menuPinchFrames[handIndex] = stableFrames
-                    if (stableFrames >= 3) {
-                        when (handOverlay.menuHit(point)) {
-                            0 -> { handOverlay.menuVisible = false; if (recordingActive) stopRecording(); selected = true }
-                            1 -> { toggleTorch(); selected = true }
-                            2 -> { noteOverlay.visible = true; handOverlay.menuVisible = false; selected = true }
-                            3 -> { toggleBrowser(true); handOverlay.menuVisible = false; selected = true }
-                            4 -> { spatialCubeOverlay.visibleCube = !spatialCubeOverlay.visibleCube; handOverlay.menuVisible = false; selected = true }
-                            5 -> { handOverlay.menuVisible = false; selected = true }
-                        }
-                        if (selected) break
-                    }
-                }
-            }
-            handOverlay.cursor = shownCursor; handOverlay.pinching = shownPinch
-        } else {
-            handOverlay.cursor = null; handOverlay.pinching = false; menuPinchArmedHands.clear(); menuPinchFrames.clear()
-        }
-
+        handOverlay.cursor = null
+        handOverlay.pinching = false
     }
+
     private fun buildBrowserKeyboard(): LinearLayout {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1057,6 +1104,8 @@ class MainActivity : AppCompatActivity() {
             try { camera2HandReader?.close() } catch (_: Exception) {}
             camera2HandReader = null
             handOverlay.updateHands(emptyList())
+            handOverlay.menuVisible = false
+            handOverlay.updatePalmMenu(null, -1)
             noteOverlay.updateHands(emptyList())
             handTrackingStatus.visibility = View.GONE
             handTrackingButton.text = "✋  ПРОВЕРКА РУК"

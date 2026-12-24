@@ -61,15 +61,13 @@ class HandTrackingOverlay(context: Context) : View(context) {
     var pinching = false
         set(value) { field = value; invalidate() }
 
-    private fun menuBounds(): FloatArray {
-        val eyeWidth = (width / 2f).coerceAtLeast(1f)
-        val h = height.toFloat().coerceAtLeast(1f)
-        val targetAspect = eyeWidth / h
-        val sourceAspect = 16f / 9f
-        val fitY = if (targetAspect > sourceAspect) 1f else targetAspect / sourceAspect
-        val top = 0.5f + fitY * 0.14f
-        val bottom = 0.5f + fitY * 0.46f
-        return floatArrayOf(0.035f, 0.18f, 0.195f, 0.34f, 0.355f, 0.50f, 0.515f, 0.66f, 0.675f, 0.82f, 0.835f, 0.98f, top, bottom)
+    @Volatile private var palmMenuHand: TrackedHand? = null
+    @Volatile private var pressedPalmButton: Int = -1
+
+    fun updatePalmMenu(leftHand: TrackedHand?, pressedButton: Int) {
+        palmMenuHand = leftHand?.takeIf { it.isFullyReliable && it.handedness == "LEFT" }
+        pressedPalmButton = if (palmMenuHand == null) -1 else pressedButton
+        postInvalidateOnAnimation()
     }
 
     fun toEyePoint(point: Pair<Float, Float>): Pair<Float, Float> {
@@ -230,7 +228,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
         val contentH = height * fitY
 
         for (tracked in hands) {
-            if (tracked.landmarks.size < 21) continue
+            if (!tracked.isFullyReliable) continue
             if (visualMode == HandVisualMode.HIDDEN) continue
             for (eye in 0..1) {
                 when (visualMode) {
@@ -255,38 +253,59 @@ class HandTrackingOverlay(context: Context) : View(context) {
             }
         }
 
+
         if (menuVisible) {
-            val c = cursor
-            val b = menuBounds()
-            val hit = c?.let { menuHit(it) } ?: -1
-            val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "🌐 БРАУЗЕР", "🧊 КУБ", "✕")
-            for (eye in 0..1) {
-                val offset = eye * eyeWidth
-                for (button in 0..5) {
-                    val left = offset + eyeWidth * b[button * 2]
-                    val right = offset + eyeWidth * b[button * 2 + 1]
-                    val top = height * b[12]
-                    val bottom = height * b[13]
-                    menuPaint.style = Paint.Style.FILL
-                    menuPaint.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
-                    canvas.drawRoundRect(left, top, right, bottom, height * .018f, height * .018f, menuPaint)
-                    menuPaint.color = 0xFFFFFFFF.toInt()
-                    menuPaint.textAlign = Paint.Align.CENTER
-                    menuPaint.textSize = minOf(eyeWidth * .020f, height * .024f)
-                    menuPaint.isFakeBoldText = true
-                    canvas.drawText(labels[button], (left + right) / 2f, (top + bottom) / 2f - (menuPaint.ascent() + menuPaint.descent()) / 2f, menuPaint)
+            val hand = palmMenuHand
+            if (hand != null) {
+                val labels = listOf("■ СТОП", "ФОНАРЬ", "ЗАМЕТКА", "БРАУЗЕР", "КУБ", "ЗАКРЫТЬ")
+                fun canvasPoint(u: Float, v: Float, eye: Int): Pair<Float, Float>? {
+                    val p = PalmMenuGeometry.palmPoint(hand, u, v) ?: return null
+                    return Pair(
+                        eye * eyeWidth + eyeWidth / 2f + (p.first - .5f) * contentW,
+                        height / 2f + (p.second - .5f) * contentH
+                    )
                 }
-                if (c != null) {
-                    val x = offset + c.first * eyeWidth
-                    val y = c.second * height
-                    menuPaint.style = Paint.Style.STROKE
-                    menuPaint.strokeWidth = 3f
-                    menuPaint.color = if (pinching) 0xFFFFD84D.toInt() else 0xFFFFFFFF.toInt()
-                    canvas.drawCircle(x, y, height * .018f, menuPaint)
-                    menuPaint.style = Paint.Style.FILL
-                    canvas.drawCircle(x, y, height * .005f, menuPaint)
+                for (eye in 0..1) {
+                    for (button in 0..5) {
+                        val col = button % 2
+                        val row = button / 2
+                        val u0 = if (col == 0) .055f else .525f
+                        val u1 = if (col == 0) .475f else .945f
+                        val v0 = when (row) { 0 -> .055f; 1 -> .385f; else -> .715f }
+                        val v1 = when (row) { 0 -> .335f; 1 -> .665f; else -> .945f }
+                        val p1 = canvasPoint(u0, v0, eye) ?: continue
+                        val p2 = canvasPoint(u1, v0, eye) ?: continue
+                        val p3 = canvasPoint(u1, v1, eye) ?: continue
+                        val p4 = canvasPoint(u0, v1, eye) ?: continue
+                        val path = Path().apply {
+                            moveTo(p1.first, p1.second); lineTo(p2.first, p2.second)
+                            lineTo(p3.first, p3.second); lineTo(p4.first, p4.second); close()
+                        }
+                        menuPaint.style = Paint.Style.FILL
+                        menuPaint.color = if (pressedPalmButton == button) 0xFF167A62.toInt() else 0xE6223042.toInt()
+                        canvas.drawPath(path, menuPaint)
+                        menuPaint.style = Paint.Style.STROKE
+                        menuPaint.strokeWidth = maxOf(1.5f, height * .002f)
+                        menuPaint.color = 0xBBDDF5FF.toInt()
+                        canvas.drawPath(path, menuPaint)
+                        val cx = (p1.first + p2.first + p3.first + p4.first) / 4f
+                        val cy = (p1.second + p2.second + p3.second + p4.second) / 4f
+                        val angle = Math.toDegrees(kotlin.math.atan2(
+                            (p2.second - p1.second).toDouble(), (p2.first - p1.first).toDouble()
+                        )).toFloat()
+                        canvas.save()
+                        canvas.rotate(angle, cx, cy)
+                        menuPaint.style = Paint.Style.FILL
+                        menuPaint.color = 0xFFFFFFFF.toInt()
+                        menuPaint.textAlign = Paint.Align.CENTER
+                        menuPaint.textSize = minOf(eyeWidth * .019f, height * .022f)
+                        menuPaint.isFakeBoldText = true
+                        canvas.drawText(labels[button], cx, cy - (menuPaint.ascent() + menuPaint.descent()) / 2f, menuPaint)
+                        canvas.restore()
+                    }
                 }
             }
         }
+
     }
 }

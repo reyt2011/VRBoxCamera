@@ -13,13 +13,14 @@ import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 enum class TrackerDelegateMode { AUTO, GPU, CPU }
 
 /**
- * Landmark-only tracker. Unlike GestureRecognizer this does not run the canned
- * gesture classifier on every frame; gestures are derived from the 21 landmarks.
- * The task is created and used on the same analysis thread (required by GPU delegate).
+ * Camera-frame hand tracker. Only complete, in-frame landmark sets are emitted.
+ * Missing detections clear the temporal cache immediately; identities are associated
+ * by handedness rather than result-list position.
  */
 class HandLandmarkAnalyzer(
     private val context: Context,
@@ -31,7 +32,7 @@ class HandLandmarkAnalyzer(
     @Volatile private var lastTimestampMs = 0L
     @Volatile private var closed = false
     @Volatile private var landmarker: HandLandmarker? = null
-    private val smoothedHands = mutableListOf<List<Pair<Float, Float>>>()
+    private val smoothedByHand = mutableMapOf<String, List<Pair<Float, Float>>>()
     @Volatile private var rotationAdjustmentDegrees = 0
 
     private fun getLandmarker(): HandLandmarker {
@@ -43,9 +44,9 @@ class HandLandmarkAnalyzer(
                 .setBaseOptions(base.build())
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.55f)
-                .setMinHandPresenceConfidence(0.50f)
-                .setMinTrackingConfidence(0.50f)
+                .setMinHandDetectionConfidence(0.60f)
+                .setMinHandPresenceConfidence(0.60f)
+                .setMinTrackingConfidence(0.60f)
                 .build()
         }
         val created = when (delegateMode) {
@@ -80,13 +81,14 @@ class HandLandmarkAnalyzer(
             )
         } catch (e: Exception) {
             onError(e.localizedMessage ?: e.javaClass.simpleName)
+            onHands(emptyList())
         } finally {
             image.close()
             busy.set(false)
         }
     }
 
-    /** Called with an ImageReader frame from the direct Camera2 preview session. Takes ownership. */
+    /** Called with an ImageReader frame from direct Camera2 preview. Takes ownership. */
     fun analyzeCamera2(image: Image, rotationDegrees: Int) {
         if (closed || !busy.compareAndSet(false, true)) {
             image.close()
@@ -103,6 +105,7 @@ class HandLandmarkAnalyzer(
             )
         } catch (e: Exception) {
             onError(e.localizedMessage ?: e.javaClass.simpleName)
+            onHands(emptyList())
         } finally {
             image.close()
             busy.set(false)
@@ -126,26 +129,51 @@ class HandLandmarkAnalyzer(
             val timestampMs = (timestampNs / 1_000_000L).coerceAtLeast(lastTimestampMs + 1L)
             lastTimestampMs = timestampMs
             val result = getLandmarker().detectForVideo(mpImage, timestampMs)
-            val tracked = result.landmarks().mapIndexed { index, landmarks ->
-                val points = landmarks.map { Pair(it.x(), it.y()) }
-                val previous = smoothedHands.getOrNull(index)
-                // Light smoothing: retain a little stability without the visible delay
-                // caused by the old 62% previous-frame filter.
+            val handedness = result.handedness()
+            val current = mutableMapOf<String, List<Pair<Float, Float>>>()
+            val tracked = mutableListOf<TrackedHand>()
+
+            result.landmarks().forEachIndexed { index, rawLandmarks ->
+                val category = handedness.getOrNull(index)?.maxByOrNull { it.score() }
+                val categoryName = category?.categoryName().orEmpty()
+                val handName = when (categoryName.lowercase()) {
+                    // MediaPipe's handedness labels assume a mirrored selfie image.
+                    // The analyzer receives the unmirrored camera buffer, so swap labels.
+                    "left" -> "RIGHT"
+                    "right" -> "LEFT"
+                    else -> "UNKNOWN"
+                }
+                val handScore = category?.score() ?: 0f
+                if (handName == "UNKNOWN" || handScore < .60f || rawLandmarks.size < 21) return@forEachIndexed
+
+                val points = rawLandmarks.take(21).map { Pair(it.x(), it.y()) }
+                val depths = rawLandmarks.take(21).map { it.z() }
+                // MediaPipe can return estimated positions for joints outside the visible frame.
+                // Reject the whole hand rather than drawing/interacting with guessed off-frame points.
+                val inFrame = points.all { it.first.isFinite() && it.second.isFinite() &&
+                    it.first in 0f..1f && it.second in 0f..1f } &&
+                    depths.all { it.isFinite() && kotlin.math.abs(it) < 1.0f }
+                if (!inFrame) return@forEachIndexed
+
+                val palmWidth = distance(points[5], points[17])
+                val palmLength = distance(points[0], points[9])
+                if (!palmWidth.isFinite() || !palmLength.isFinite() ||
+                    palmWidth < .018f || palmLength < .012f) return@forEachIndexed
+
+                val previous = smoothedByHand[handName]
+                // Low previous-frame weight minimizes tracking lag while keeping minor jitter down.
                 val smooth = if (previous != null && previous.size == points.size) {
                     points.mapIndexed { i, point ->
-                        Pair(previous[i].first * .12f + point.first * .88f,
-                             previous[i].second * .12f + point.second * .88f)
+                        Pair(previous[i].first * .10f + point.first * .90f,
+                             previous[i].second * .10f + point.second * .90f)
                     }
                 } else points
-                if (smoothedHands.size <= index) smoothedHands.add(smooth)
-                else smoothedHands[index] = smooth
+                current[handName] = smooth
 
-                // Four non-thumb fingers extended = open palm; at most one = fist.
-                val wrist = smooth[0]
                 fun wristDistance(point: Pair<Float, Float>): Float {
-                    val dx = point.first - wrist.first
-                    val dy = point.second - wrist.second
-                    return kotlin.math.sqrt(dx * dx + dy * dy)
+                    val dx = point.first - smooth[0].first
+                    val dy = point.second - smooth[0].second
+                    return sqrt(dx * dx + dy * dy)
                 }
                 val extended = listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)
                     .count { (tip, pip) ->
@@ -156,13 +184,30 @@ class HandLandmarkAnalyzer(
                     extended <= 1 -> "Closed_Fist"
                     else -> "None"
                 }
-                TrackedHand(smooth, gesture, 1f)
+                tracked += TrackedHand(
+                    landmarks = smooth,
+                    gesture = gesture,
+                    gestureScore = handScore,
+                    handedness = handName,
+                    handednessScore = handScore,
+                    depths = depths,
+                    validLandmarks = List(21) { true }
+                )
             }
-            while (smoothedHands.size > tracked.size) smoothedHands.removeAt(smoothedHands.lastIndex)
+
+            // A missing hand is removed immediately; no stale smoothed coordinates survive.
+            smoothedByHand.clear()
+            smoothedByHand.putAll(current)
             onHands(tracked)
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun distance(a: Pair<Float, Float>, b: Pair<Float, Float>): Float {
+        val dx = a.first - b.first
+        val dy = a.second - b.second
+        return sqrt(dx * dx + dy * dy)
     }
 
     private fun toBitmap(
@@ -172,7 +217,6 @@ class HandLandmarkAnalyzer(
         vBuffer: ByteBuffer, vRowStride: Int, vPixelStride: Int,
         rotationDegrees: Int
     ): Bitmap {
-        // Keep enough detail for palm landmarks while avoiding full-resolution CPU conversion.
         val scale = minOf(1f, 384f / maxOf(width, height).toFloat())
         val outW = (width * scale).toInt().coerceAtLeast(1)
         val outH = (height * scale).toInt().coerceAtLeast(1)
@@ -206,6 +250,6 @@ class HandLandmarkAnalyzer(
         closed = true
         try { landmarker?.close() } catch (_: Exception) {}
         landmarker = null
-        smoothedHands.clear()
+        smoothedByHand.clear()
     }
 }
