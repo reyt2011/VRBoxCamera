@@ -481,7 +481,6 @@ class MainActivity : AppCompatActivity() {
         if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
         if (now - palmHoldStartedMs >= 2000L) {
             handOverlay.menuVisible = true
-            pinchArmed = false
             palmGestureLatched = true
             palmHoldStartedMs = 0L
         }
