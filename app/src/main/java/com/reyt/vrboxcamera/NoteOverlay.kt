@@ -84,6 +84,7 @@ class NoteOverlay(context: Context) : View(context) {
             }
             dragPoint = null
             pinchLatched = false
+            pinchStableFrames = 0
             return
         } else {
             resizeStartDistance = 0f
@@ -102,6 +103,7 @@ class NoteOverlay(context: Context) : View(context) {
             }
             dragPoint = point
             pinchLatched = false
+            pinchStableFrames = 0
             return
         }
         dragPoint = null
