@@ -35,6 +35,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     private var fitHandle = 0
     @Volatile private var rotationDegrees = 0
     @Volatile private var rotationAdjustmentDegrees = 0
+    @Volatile private var sourceRotationOffsetDegrees = 0
     private var viewWidth = 1
     private var viewHeight = 1
     private var bufferWidth = 1
@@ -67,6 +68,12 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
 
     fun setRotationAdjustmentDegrees(degrees: Int) {
         rotationAdjustmentDegrees = ((degrees % 360) + 360) % 360
+        requestRender()
+    }
+
+    /** Per-lens correction; used only for the camera explicitly marked as ultra-wide. */
+    fun setSourceRotationOffsetDegrees(degrees: Int) {
+        sourceRotationOffsetDegrees = ((degrees % 360) + 360) % 360
         requestRender()
     }
 
@@ -165,7 +172,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glUniform2f(fitHandle, fitX, fitY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         // The current device preview is upside down in landscape; apply a consistent 180-degree correction to every lens.
-        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 90 + rotationAdjustmentDegrees).toDouble()).toFloat())
+        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 90 + rotationAdjustmentDegrees + sourceRotationOffsetDegrees).toDouble()).toFloat())
 
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(positionHandle)
