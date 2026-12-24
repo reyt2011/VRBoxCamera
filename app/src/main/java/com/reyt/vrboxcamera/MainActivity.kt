@@ -22,9 +22,6 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Environment
-import android.content.Intent
-import android.widget.EditText
-import java.util.UUID
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.view.MotionEvent
@@ -363,7 +360,7 @@ class MainActivity : AppCompatActivity() {
                     Camera2Interop.Extender(videoBuilder).setPhysicalCameraId(selectedPhysicalCameraId!!)
                 }
                 val capture = videoBuilder.build()
-                // One CameraX stream feeds an OpenGL renderer that draws it for both VR eyes.
+                // One CameraX preview feed is drawn by OpenGL for both VR eyes.
                 val single = previewBuilder.build().also {
                     it.setSurfaceProvider(stereoPreview.surfaceProvider)
                 }
@@ -1066,7 +1063,7 @@ class MainActivity : AppCompatActivity() {
                     recordingActive = false
                     recordDot.visibility = View.GONE
                     stopButton.visibility = View.GONE
-                    if (!streamingActive) controlsScroll.visibility = View.VISIBLE
+                    controlsScroll.visibility = View.VISIBLE
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
                     if (!event.hasError() && legacyFile != null) {
@@ -1088,8 +1085,6 @@ class MainActivity : AppCompatActivity() {
     private fun stopRecording() {
         countdownTimer?.cancel()
         countdownTimer = null
-        val hadStream = streamingActive
-        if (hadStream) stopCameraStream()
         if (!recordingActive && !camera2RecordingActive && recording == null) return
         if (camera2RecordingActive) {
             stopCamera2Recording()
