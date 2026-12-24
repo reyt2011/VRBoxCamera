@@ -10,8 +10,8 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker.HandLandmarkerOptions
+import com.google.mediapipe.tasks.components.processors.ClassifierOptions
+import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -20,42 +20,42 @@ enum class TrackerDelegateMode { AUTO, GPU, CPU }
 /** Shared MediaPipe hand analyzer for CameraX and direct Camera2 image streams. */
 class HandLandmarkAnalyzer(
     context: Context,
-    private val onHands: (List<List<Pair<Float, Float>>>) -> Unit,
+    private val onHands: (List<TrackedHand>) -> Unit,
     private val onError: (String) -> Unit,
     private val delegateMode: TrackerDelegateMode = TrackerDelegateMode.AUTO
 ) : ImageAnalysis.Analyzer, AutoCloseable {
     private val busy = AtomicBoolean(false)
     @Volatile private var lastTimestampMs = 0L
     @Volatile private var closed = false
-    private val landmarker: HandLandmarker
+    @Volatile private var recognizer: GestureRecognizer? = null
+    private val smoothedHands = mutableListOf<List<Pair<Float, Float>>>()
     @Volatile private var rotationAdjustmentDegrees = 0
 
-    init {
-        fun createOptions(useGpu: Boolean): HandLandmarkerOptions {
-            val baseBuilder = BaseOptions.builder().setModelAssetPath("hand_landmarker.task")
-            if (useGpu) baseBuilder.setDelegate(Delegate.GPU)
-            return HandLandmarkerOptions.builder()
-                .setBaseOptions(baseBuilder.build())
+    // Create the task lazily on the same worker thread that processes video frames.
+    private fun getRecognizer(): GestureRecognizer {
+        recognizer?.let { return it }
+        fun options(useGpu: Boolean): GestureRecognizer.GestureRecognizerOptions {
+            val base = BaseOptions.builder().setModelAssetPath("gesture_recognizer.task")
+            if (useGpu) base.setDelegate(Delegate.GPU)
+            return GestureRecognizer.GestureRecognizerOptions.builder()
+                .setBaseOptions(base.build())
                 .setRunningMode(RunningMode.VIDEO)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.35f)
-                .setMinHandPresenceConfidence(0.35f)
-                .setMinTrackingConfidence(0.35f)
+                .setMinHandDetectionConfidence(0.55f)
+                .setMinHandPresenceConfidence(0.60f)
+                .setMinTrackingConfidence(0.60f)
+                .setCannedGesturesClassifierOptions(ClassifierOptions.builder().setScoreThreshold(0.60f).build())
                 .build()
         }
-        landmarker = when (delegateMode) {
-            TrackerDelegateMode.GPU ->
-                HandLandmarker.createFromOptions(context, createOptions(useGpu = true))
-            TrackerDelegateMode.CPU ->
-                HandLandmarker.createFromOptions(context, createOptions(useGpu = false))
-            TrackerDelegateMode.AUTO -> try {
-                HandLandmarker.createFromOptions(context, createOptions(useGpu = true))
-            } catch (_: Exception) {
-                HandLandmarker.createFromOptions(context, createOptions(useGpu = false))
-            }
+        val created = when (delegateMode) {
+            TrackerDelegateMode.CPU -> GestureRecognizer.createFromOptions(context, options(false))
+            TrackerDelegateMode.GPU -> GestureRecognizer.createFromOptions(context, options(true))
+            TrackerDelegateMode.AUTO -> try { GestureRecognizer.createFromOptions(context, options(true)) }
+                catch (_: Exception) { GestureRecognizer.createFromOptions(context, options(false)) }
         }
+        recognizer = created
+        return created
     }
-
     fun setRotationAdjustmentDegrees(degrees: Int) {
         rotationAdjustmentDegrees = ((degrees % 360) + 360) % 360
     }
@@ -120,12 +120,19 @@ class HandLandmarkAnalyzer(
             val mpImage = BitmapImageBuilder(bitmap).build()
             val timestampMs = (timestampNs / 1_000_000L).coerceAtLeast(lastTimestampMs + 1L)
             lastTimestampMs = timestampMs
-            val result = landmarker.detectForVideo(mpImage, timestampMs)
-            // Keep MediaPipe's coordinates unchanged. The overlay shares the preview's
-            // display coordinate space; a second horizontal flip made the skeleton mirrored.
-            onHands(result.landmarks().map { landmarks ->
-                landmarks.map { point -> Pair(point.x(), point.y()) }
-            })
+            val result = getRecognizer().recognizeForVideo(mpImage, timestampMs)
+            val tracked = result.landmarks().mapIndexed { index, landmarks ->
+                val category = result.gestures().getOrNull(index)?.firstOrNull()
+                val points = landmarks.map { point -> Pair(point.x(), point.y()) }
+                val previous = smoothedHands.getOrNull(index)
+                val smooth = if (previous != null && previous.size == points.size) points.mapIndexed { i, point ->
+                    Pair(previous[i].first * .62f + point.first * .38f, previous[i].second * .62f + point.second * .38f)
+                } else points
+                if (smoothedHands.size <= index) smoothedHands.add(smooth) else smoothedHands[index] = smooth
+                TrackedHand(smooth, category?.categoryName() ?: "None", category?.score() ?: 0f)
+            }
+            while (smoothedHands.size > tracked.size) smoothedHands.removeAt(smoothedHands.lastIndex)
+            onHands(tracked)
         } finally {
             bitmap.recycle()
         }
@@ -170,6 +177,8 @@ class HandLandmarkAnalyzer(
 
     override fun close() {
         closed = true
-        landmarker.close()
+        try { recognizer?.close() } catch (_: Exception) {}
+        recognizer = null
+        smoothedHands.clear()
     }
 }
