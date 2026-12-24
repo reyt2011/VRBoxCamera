@@ -15,11 +15,14 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker.HandLandm
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class TrackerDelegateMode { AUTO, GPU, CPU }
+
 /** Shared MediaPipe hand analyzer for CameraX and direct Camera2 image streams. */
 class HandLandmarkAnalyzer(
     context: Context,
     private val onHands: (List<List<Pair<Float, Float>>>) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val delegateMode: TrackerDelegateMode = TrackerDelegateMode.AUTO
 ) : ImageAnalysis.Analyzer, AutoCloseable {
     private val busy = AtomicBoolean(false)
     @Volatile private var lastTimestampMs = 0L
@@ -28,8 +31,6 @@ class HandLandmarkAnalyzer(
     @Volatile private var rotationAdjustmentDegrees = 0
 
     init {
-        // Prefer MediaPipe's GPU delegate for faster landmark inference. Some devices
-        // do not support it reliably, so fall back to the CPU implementation automatically.
         fun createOptions(useGpu: Boolean): HandLandmarkerOptions {
             val baseBuilder = BaseOptions.builder().setModelAssetPath("hand_landmarker.task")
             if (useGpu) baseBuilder.setDelegate(Delegate.GPU)
@@ -42,10 +43,16 @@ class HandLandmarkAnalyzer(
                 .setMinTrackingConfidence(0.35f)
                 .build()
         }
-        landmarker = try {
-            HandLandmarker.createFromOptions(context, createOptions(useGpu = true))
-        } catch (_: Exception) {
-            HandLandmarker.createFromOptions(context, createOptions(useGpu = false))
+        landmarker = when (delegateMode) {
+            TrackerDelegateMode.GPU ->
+                HandLandmarker.createFromOptions(context, createOptions(useGpu = true))
+            TrackerDelegateMode.CPU ->
+                HandLandmarker.createFromOptions(context, createOptions(useGpu = false))
+            TrackerDelegateMode.AUTO -> try {
+                HandLandmarker.createFromOptions(context, createOptions(useGpu = true))
+            } catch (_: Exception) {
+                HandLandmarker.createFromOptions(context, createOptions(useGpu = false))
+            }
         }
     }
 
