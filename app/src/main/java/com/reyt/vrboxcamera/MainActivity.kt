@@ -713,36 +713,6 @@ class MainActivity : AppCompatActivity() {
             handOverlay.cursor = null; handOverlay.pinching = false; menuPinchArmedHands.clear(); menuPinchFrames.clear()
         }
 
-        // Recognize an open palm either by MediaPipe's canned label or by the
-        // four extended fingers' landmark geometry. The geometry fallback avoids
-        // losing the menu when the classifier reports "None" on a valid palm.
-        fun isExtended(tip: Int, pip: Int, hand: TrackedHand): Boolean {
-            val wrist = hand.landmarks[0]
-            val t = hand.landmarks[tip]
-            val p = hand.landmarks[pip]
-            fun d(point: Pair<Float, Float>): Float {
-                val dx = point.first - wrist.first; val dy = point.second - wrist.second
-                return kotlin.math.sqrt(dx * dx + dy * dy)
-            }
-            return d(t) > d(p) * 1.12f
-        }
-        val openPalm = valid.any { hand ->
-            (hand.gesture == "Open_Palm" && hand.gestureScore >= .52f) ||
-                listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)
-                    .count { (tip, pip) -> isExtended(tip, pip, hand) } >= 4
-        }
-        if (!openPalm) {
-            openPalmStableFrames = 0; palmHoldStartedMs = 0L
-            if (palmReleaseStartedMs == 0L) palmReleaseStartedMs = now
-            if (now - palmReleaseStartedMs >= 450L) palmGestureLatched = false
-            return
-        }
-        palmReleaseStartedMs = 0L; openPalmStableFrames++
-        if (openPalmStableFrames < 2 || palmGestureLatched) return
-        if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
-        if (now - palmHoldStartedMs >= 1200L) {
-            handOverlay.menuVisible = true; palmGestureLatched = true; palmHoldStartedMs = 0L; openPalmStableFrames = 0
-        }
     }
     private fun buildBrowserKeyboard(): LinearLayout {
         val panel = LinearLayout(this).apply {
