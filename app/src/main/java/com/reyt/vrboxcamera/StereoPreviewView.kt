@@ -17,8 +17,8 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * One CameraX preview surface rendered twice by OpenGL ES.
- * The full display receives one undistorted camera frame.
+ * One CameraX preview surface rendered into two equal eye viewports.
+ * The same camera frame is duplicated for left and right eyes (stereo SBS layout).
  */
 class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView.Renderer {
     @Volatile private var pendingRequest: SurfaceRequest? = null
@@ -136,7 +136,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
         GLES20.glUniformMatrix4fv(matrixHandle, 1, false, textureMatrix, 0)
 
-        val targetAspect = viewWidth.toFloat() / viewHeight.toFloat()
+        val eyeWidth = (viewWidth / 2).coerceAtLeast(1)
+        val targetAspect = eyeWidth.toFloat() / viewHeight.toFloat()
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
         val rotated = rotationDegrees % 180 != 0
         val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
@@ -163,8 +164,12 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glEnableVertexAttribArray(texCoordHandle)
         GLES20.glVertexAttribPointer(texCoordHandle, 2, GLES20.GL_FLOAT, false, 20, vertices)
 
-        // One clean, full-frame camera image. No split VR lenses or eye masks.
-        GLES20.glViewport(0, 0, viewWidth, viewHeight)
+        // Cardboard-style side-by-side VR: render the same undistorted camera
+        // frame independently into the left and right eye viewports. Each eye
+        // gets its own correctly fitted image; never stretch one image across both.
+        GLES20.glViewport(0, 0, eyeWidth, viewHeight)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glViewport(eyeWidth, 0, viewWidth - eyeWidth, viewHeight)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(positionHandle)
         GLES20.glDisableVertexAttribArray(texCoordHandle)
