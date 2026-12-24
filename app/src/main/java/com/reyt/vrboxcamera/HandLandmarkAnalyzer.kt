@@ -146,7 +146,9 @@ class HandLandmarkAnalyzer(
                 val handScore = category?.score() ?: 0f
                 if (handName == "UNKNOWN" || handScore < .60f || rawLandmarks.size < 21) return@forEachIndexed
 
-                val points = rawLandmarks.take(21).map { Pair(it.x(), it.y()) }
+                // The stereo preview mirrors the camera image horizontally. Mirror the
+                // analysis landmarks too so the hand overlay and palm menu stay registered.
+                val points = rawLandmarks.take(21).map { Pair(1f - it.x(), it.y()) }
                 val depths = rawLandmarks.take(21).map { it.z() }
                 // Use per-joint visibility/presence when the model supplies them. Some
                 // HandLandmarker model exports omit these optional fields; in that case
