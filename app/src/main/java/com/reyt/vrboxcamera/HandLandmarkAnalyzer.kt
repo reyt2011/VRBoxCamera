@@ -24,6 +24,7 @@ class HandLandmarkAnalyzer(
     @Volatile private var lastTimestampMs = 0L
     @Volatile private var closed = false
     private val landmarker: HandLandmarker
+    @Volatile private var rotationAdjustmentDegrees = 0
 
     init {
         val base = BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build()
@@ -38,6 +39,10 @@ class HandLandmarkAnalyzer(
         landmarker = HandLandmarker.createFromOptions(context, options)
     }
 
+    fun setRotationAdjustmentDegrees(degrees: Int) {
+        rotationAdjustmentDegrees = ((degrees % 360) + 360) % 360
+    }
+
     override fun analyze(image: ImageProxy) {
         if (closed || !busy.compareAndSet(false, true)) {
             image.close()
@@ -49,7 +54,7 @@ class HandLandmarkAnalyzer(
                 image.planes[0].buffer, image.planes[0].rowStride, image.planes[0].pixelStride,
                 image.planes[1].buffer, image.planes[1].rowStride, image.planes[1].pixelStride,
                 image.planes[2].buffer, image.planes[2].rowStride, image.planes[2].pixelStride,
-                image.imageInfo.rotationDegrees, image.imageInfo.timestamp
+                (image.imageInfo.rotationDegrees + rotationAdjustmentDegrees) % 360, image.imageInfo.timestamp
             )
         } catch (e: Exception) {
             onError(e.localizedMessage ?: e.javaClass.simpleName)
@@ -72,7 +77,7 @@ class HandLandmarkAnalyzer(
                 p[0].buffer, p[0].rowStride, p[0].pixelStride,
                 p[1].buffer, p[1].rowStride, p[1].pixelStride,
                 p[2].buffer, p[2].rowStride, p[2].pixelStride,
-                rotationDegrees, image.timestamp
+                (rotationDegrees + rotationAdjustmentDegrees) % 360, image.timestamp
             )
         } catch (e: Exception) {
             onError(e.localizedMessage ?: e.javaClass.simpleName)

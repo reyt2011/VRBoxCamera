@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordButton: Button
     private lateinit var stopButton: Button
     private lateinit var cameraButton: Button
+    private lateinit var rotationButton: Button
     private lateinit var zoomButton: Button
     private lateinit var zoomSeekBar: SeekBar
     private lateinit var qualityButton: Button
@@ -91,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     private var recording: Recording? = null
     private var countdownTimer: CountDownTimer? = null
     private var frontCamera = false
+    private var rotationAdjustmentDegrees = 0
     private var selectedCameraId: String? = null
     private var selectedPhysicalCameraId: String? = null
     private var discoveredHiddenCameraIds: List<String> = emptyList()
@@ -225,6 +227,20 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
         controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
+
+        rotationButton = Button(this).apply {
+            text = "↻  ПОВОРОТ: 0°"
+            textSize = 11f
+            setOnClickListener {
+                rotationAdjustmentDegrees = (rotationAdjustmentDegrees + 180) % 360
+                text = "↻  ПОВОРОТ: ${rotationAdjustmentDegrees}°"
+                stereoPreview.setRotationAdjustmentDegrees(rotationAdjustmentDegrees)
+                handAnalyzer?.setRotationAdjustmentDegrees(rotationAdjustmentDegrees)
+                status.text = if (rotationAdjustmentDegrees == 0) "ПОВОРОТ КАМЕРЫ СБРОШЕН" else "ИЗОБРАЖЕНИЕ ПЕРЕВЁРНУТО НА 180°"
+            }
+        }
+        styleButton(rotationButton, 0xFF35445B.toInt(), 0xFFEAF1FC.toInt(), 12)
+        controlsPanel.addView(rotationButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
         zoomButton = Button(this).apply { text = "1.0x"; visibility = View.GONE }
         controlsPanel.addView(zoomButton, LinearLayout.LayoutParams(-1, dp(1)))
@@ -508,6 +524,7 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             handAnalyzer = analyzer
+            analyzer.setRotationAdjustmentDegrees(rotationAdjustmentDegrees)
             analysis.setAnalyzer(handExecutor, analyzer)
         } catch (e: Exception) {
             handTrackingEnabled = false
@@ -606,6 +623,7 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             handAnalyzer = analyzer
+            analyzer.setRotationAdjustmentDegrees(rotationAdjustmentDegrees)
             val manager = getSystemService(CAMERA_SERVICE) as CameraManager
             val map = manager.getCameraCharacteristics(id)
                 .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)

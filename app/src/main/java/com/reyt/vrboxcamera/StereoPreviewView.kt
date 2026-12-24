@@ -34,6 +34,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     private var rotationHandle = 0
     private var fitHandle = 0
     @Volatile private var rotationDegrees = 0
+    @Volatile private var rotationAdjustmentDegrees = 0
     private var viewWidth = 1
     private var viewHeight = 1
     private var bufferWidth = 1
@@ -62,6 +63,11 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     val surfaceProvider: Preview.SurfaceProvider = Preview.SurfaceProvider { request ->
         pendingRequest = request
         queueEvent { attachPendingSurface() }
+    }
+
+    fun setRotationAdjustmentDegrees(degrees: Int) {
+        rotationAdjustmentDegrees = ((degrees % 360) + 360) % 360
+        requestRender()
     }
 
     // Supplies the same OpenGL texture surface directly to Camera2 for hidden vendor IDs.
@@ -159,7 +165,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glUniform2f(fitHandle, fitX, fitY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         // The current device preview is upside down in landscape; apply a consistent 180-degree correction to every lens.
-        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 90).toDouble()).toFloat())
+        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 90 + rotationAdjustmentDegrees).toDouble()).toFloat())
 
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(positionHandle)
