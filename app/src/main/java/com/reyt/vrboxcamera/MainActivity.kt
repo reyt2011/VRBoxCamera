@@ -529,7 +529,19 @@ class MainActivity : AppCompatActivity() {
             else if (!browserPinchLatched) {
                 browserPinchLatched = true
                 val point = handOverlay.toEyePoint(hand[8])
-                val y = point.second * browserLayer.height - dp(54)
+                val screenY = point.second * browserLayer.height
+                if (screenY <= dp(54)) {
+                    when {
+                        point.first > .94f -> toggleBrowser(false)
+                        point.first > .80f -> loadBrowserAddress()
+                        else -> {
+                            browserAddress.requestFocus()
+                            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                                .showSoftInput(browserAddress, InputMethodManager.SHOW_IMPLICIT)
+                        }
+                    }
+                }
+                val y = screenY - dp(54)
                 if (y > 0f) browserPages.forEach { page ->
                     if (page.width > 0 && page.height > 0) {
                         val x = (point.first * page.width).coerceIn(1f, page.width - 1f)
