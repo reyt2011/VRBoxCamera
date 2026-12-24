@@ -16,6 +16,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.Build
 import android.content.pm.PackageManager
@@ -79,6 +80,8 @@ class MainActivity : AppCompatActivity() {
     private var handAnalysis: ImageAnalysis? = null
     private var handAnalyzer: HandLandmarkAnalyzer? = null
     private val handExecutor = Executors.newSingleThreadExecutor()
+    private val camera2AnalysisThread = HandlerThread("Camera2HandAnalysis").apply { start() }
+    private val camera2AnalysisHandler = Handler(camera2AnalysisThread.looper)
     private var handTrackingEnabled = false
     private var boundCamera: Camera? = null
     private var wideMode = false
@@ -622,7 +625,7 @@ class MainActivity : AppCompatActivity() {
                         frame.close()
                     }
                 }
-            }, handExecutor)
+            }, camera2AnalysisHandler)
             val previewSurface = camera2PreviewSurface
                 ?: throw IllegalStateException("Поверхность предпросмотра ещё не готова")
             try { camera2PreviewSession?.close() } catch (_: Exception) {}
