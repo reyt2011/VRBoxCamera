@@ -19,7 +19,7 @@ enum class TrackerDelegateMode { AUTO, GPU, CPU }
 
 /** Shared MediaPipe hand analyzer for CameraX and direct Camera2 image streams. */
 class HandLandmarkAnalyzer(
-    context: Context,
+    private val context: Context,
     private val onHands: (List<TrackedHand>) -> Unit,
     private val onError: (String) -> Unit,
     private val delegateMode: TrackerDelegateMode = TrackerDelegateMode.AUTO
