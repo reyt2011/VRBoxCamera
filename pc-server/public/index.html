@@ -14,11 +14,11 @@ video{width:100%;margin-top:18px;background:#000;border-radius:14px;max-height:7
 </style></head>
 <body><main>
 <h1>VRBoxCamera • просмотр трансляции</h1>
-<p>Введи код, который показало приложение на телефоне. Оставь эту страницу открытой и демонстрируй её друзьям.</p>
+<p>Введи код, который показало приложение на телефоне. Оставь эту страницу открытой — здесь появится изображение с камеры телефона.</p>
 <div class="row"><input id="room" maxlength="32" placeholder="Код трансляции"><button id="connect">Подключиться</button></div>
 <video id="video" autoplay playsinline controls></video>
 <div id="status">Ожидание подключения</div>
-<div class="small">Видео передаётся напрямую между телефоном и этим браузером. Не отправляй код посторонним.</div>
+<div class="small">Передаётся именно видео с объектива телефона, а не запись экрана. Не отправляй код посторонним.</div>
 </main>
 <script>
 const $=id=>document.getElementById(id);let ws=null,pc=null;
