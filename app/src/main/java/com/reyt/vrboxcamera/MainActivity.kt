@@ -606,11 +606,28 @@ class MainActivity : AppCompatActivity() {
                 if (browserPinchStableFrames >= 3 && !browserPinchLatched) {
                     browserPinchLatched = true
                     val point = handOverlay.toEyePoint(pinching.landmarks[8])
-                    val x = point.first * browserLayer.width; val y = point.second * browserLayer.height
-                    val t = android.os.SystemClock.uptimeMillis()
-                    val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0)
-                    val up = MotionEvent.obtain(t, t + 70, MotionEvent.ACTION_UP, x, y, 0)
-                    browserLayer.dispatchTouchEvent(down); browserLayer.dispatchTouchEvent(up); down.recycle(); up.recycle()
+                    val scale = browserStereoWindow.scaleX.coerceAtLeast(.01f)
+                    val localX = (point.first * browserLayer.width - browserStereoWindow.left - browserStereoWindow.translationX) / scale
+                    val localY = (point.second * browserLayer.height - browserStereoWindow.top - browserStereoWindow.translationY) / browserStereoWindow.scaleY.coerceAtLeast(.01f)
+                    val half = browserStereoWindow.width / 2f
+                    if (localX in 0f..browserStereoWindow.width.toFloat() && localY in 0f..browserStereoWindow.height.toFloat()) {
+                        val t = android.os.SystemClock.uptimeMillis()
+                        if (localY <= dp(40) || localY >= browserStereoWindow.height - dp(76)) {
+                            val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, localX, localY, 0)
+                            val up = MotionEvent.obtain(t, t + 70, MotionEvent.ACTION_UP, localX, localY, 0)
+                            browserStereoWindow.dispatchTouchEvent(down); browserStereoWindow.dispatchTouchEvent(up); down.recycle(); up.recycle()
+                        } else {
+                            val eyeX = (localX % half).coerceIn(0f, half)
+                            val yInPage = (localY - dp(40)).coerceAtLeast(0f)
+                            browserPages.forEach { page ->
+                                val px = (eyeX / half * page.width).coerceIn(1f, (page.width - 1).coerceAtLeast(1).toFloat())
+                                val py = (yInPage / (browserStereoWindow.height - dp(110)).coerceAtLeast(1) * page.height).coerceIn(1f, (page.height - 1).coerceAtLeast(1).toFloat())
+                                val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, px, py, 0)
+                                val up = MotionEvent.obtain(t, t + 70, MotionEvent.ACTION_UP, px, py, 0)
+                                page.dispatchTouchEvent(down); page.dispatchTouchEvent(up); down.recycle(); up.recycle()
+                            }
+                        }
+                    }
                 }
             }
             handOverlay.cursor = pinching?.let { handOverlay.toEyePoint(it.landmarks[8]) }; handOverlay.pinching = pinching != null
