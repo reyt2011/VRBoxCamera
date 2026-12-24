@@ -84,6 +84,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rotationControls: LinearLayout
     private lateinit var recordDot: View
     private lateinit var handTrackingButton: Button
+    private lateinit var trackerModeButton: Button
+    private var trackerDelegateMode = TrackerDelegateMode.AUTO
     private lateinit var handOverlay: HandTrackingOverlay
     private lateinit var noteOverlay: NoteOverlay
     private lateinit var handTrackingStatus: TextView
@@ -135,6 +137,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        trackerDelegateMode = try {
+            TrackerDelegateMode.valueOf(getSharedPreferences("vrbox_settings", MODE_PRIVATE)
+                .getString("tracker_delegate", "AUTO") ?: "AUTO")
+        } catch (_: Exception) { TrackerDelegateMode.AUTO }
         buildUi()
         if (hasPermissions()) startCamera() else permissionLauncher.launch(
             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -232,6 +238,14 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(handTrackingButton, 0xFF214A43.toInt(), 0xFFB8FFE6.toInt(), 12)
         controlsPanel.addView(handTrackingButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
+
+        trackerModeButton = Button(this).apply {
+            textSize = 11f
+            setOnClickListener { cycleTrackerDelegateMode() }
+        }
+        styleButton(trackerModeButton, 0xFF253B55.toInt(), 0xFFB8DCFF.toInt(), 12)
+        controlsPanel.addView(trackerModeButton, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) })
+        updateTrackerModeButton()
 
         cameraButton = Button(this).apply {
             text = "↻  СМЕНИТЬ КАМЕРУ"
@@ -610,6 +624,43 @@ class MainActivity : AppCompatActivity() {
 
 
 
+    private fun updateTrackerModeButton() {
+        if (!::trackerModeButton.isInitialized) return
+        val label = when (trackerDelegateMode) {
+            TrackerDelegateMode.AUTO -> "ТРЕКЕР • АВТО"
+            TrackerDelegateMode.GPU -> "ТРЕКЕР • GPU"
+            TrackerDelegateMode.CPU -> "ТРЕКЕР • CPU"
+        }
+        trackerModeButton.text = "$label  ↻"
+    }
+
+    private fun cycleTrackerDelegateMode() {
+        trackerDelegateMode = when (trackerDelegateMode) {
+            TrackerDelegateMode.AUTO -> TrackerDelegateMode.GPU
+            TrackerDelegateMode.GPU -> TrackerDelegateMode.CPU
+            TrackerDelegateMode.CPU -> TrackerDelegateMode.AUTO
+        }
+        getSharedPreferences("vrbox_settings", MODE_PRIVATE).edit()
+            .putString("tracker_delegate", trackerDelegateMode.name).apply()
+        updateTrackerModeButton()
+        if (handTrackingEnabled) {
+            if (usingDirectCamera2) {
+                camera2HandReader?.setOnImageAvailableListener(null, null)
+                try { camera2HandReader?.close() } catch (_: Exception) {}
+                camera2HandReader = null
+                attachCamera2HandAnalyzer(camera2PreviewDevice ?: return, selectedCameraId ?: return)
+            } else {
+                handAnalysis?.let { attachHandAnalyzer(it) }
+            }
+        }
+        val modeName = when (trackerDelegateMode) {
+            TrackerDelegateMode.AUTO -> "АВТО (GPU с переходом на CPU)"
+            TrackerDelegateMode.GPU -> "GPU"
+            TrackerDelegateMode.CPU -> "CPU"
+        }
+        Toast.makeText(this, "Режим трекера: $modeName", Toast.LENGTH_SHORT).show()
+    }
+
     private fun toggleHandTracking() {
         handTrackingEnabled = !handTrackingEnabled
         if (handTrackingEnabled) {
@@ -677,7 +728,8 @@ class MainActivity : AppCompatActivity() {
                             handTrackingStatus.background = rounded(0xCC7A2630.toInt(), 10)
                         }
                     }
-                }
+                },
+                delegateMode = trackerDelegateMode
             )
             handAnalyzer = analyzer
             analyzer.setRotationAdjustmentDegrees(trackerRotationAdjustmentDegrees)
@@ -779,7 +831,8 @@ class MainActivity : AppCompatActivity() {
                             handTrackingStatus.background = rounded(0xCC7A2630.toInt(), 10)
                         }
                     }
-                }
+                },
+                delegateMode = trackerDelegateMode
             )
             handAnalyzer = analyzer
             analyzer.setRotationAdjustmentDegrees(trackerRotationAdjustmentDegrees)
