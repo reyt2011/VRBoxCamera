@@ -58,6 +58,12 @@ class NoteOverlay(context: Context) : View(context) {
         val rightPinch = pinch(b)
         val now = android.os.SystemClock.elapsedRealtime()
         if (rightPinch && !keyLatched && now-lastKeyAt > 320L) {
+            if (target.first in (x + .60f)..(x + .70f) && target.second in y..(y + .09f)) {
+                visible = false
+                keyLatched = true
+                lastKeyAt = now
+                return
+            }
             val key = keyAt(target.first, target.second)
             if (key != null) {
                 when (key) {
@@ -95,7 +101,7 @@ class NoteOverlay(context: Context) : View(context) {
             bg.color=0xFF26364C.toInt()
             canvas.drawRoundRect(l,t,l+eyeW*.72f,t+height*.09f,18f,18f,bg)
             text.textSize=height*.035f
-            canvas.drawText("📝 ЗАМЕТКА  •  ЗАХВАТ ДВУМЯ РУКАМИ",l+18f,t+height*.06f,text)
+            canvas.drawText("📝 ЗАМЕТКА                         ✕",l+18f,t+height*.06f,text)
             text.textSize=height*.027f
             val lines=noteText.split("\n").take(7)
             lines.forEachIndexed { i,line -> canvas.drawText(line.take(42),l+18f,t+height*(.15f+i*.045f),text) }
