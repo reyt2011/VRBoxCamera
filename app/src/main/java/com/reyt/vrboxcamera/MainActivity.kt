@@ -484,7 +484,8 @@ class MainActivity : AppCompatActivity() {
         if (palmGestureLatched) return
         if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
         if (now - palmHoldStartedMs >= 2000L) {
-            handOverlay.menuVisible = !handOverlay.menuVisible
+            // An open palm only opens the menu. It never closes an already open menu.
+            handOverlay.menuVisible = true
             pinchArmed = false
             palmGestureLatched = true
             palmHoldStartedMs = 0L
