@@ -676,15 +676,30 @@ class MainActivity : AppCompatActivity() {
         browserVisible = show
         browserLayer.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
+            browserLayer.post {
+                val parent = browserLayer.parent as? View ?: return@post
+                val w = (parent.width * .76f).toInt().coerceAtLeast(dp(280)).coerceAtMost(parent.width)
+                val h = (parent.height * .78f).toInt().coerceAtLeast(dp(190)).coerceAtMost(parent.height)
+                val lp = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.START)
+                lp.leftMargin = ((parent.width - w) / 2).coerceAtLeast(0)
+                lp.topMargin = ((parent.height - h) / 2).coerceAtLeast(0)
+                browserLayer.layoutParams = lp
+            }
             browserPages.forEach { it.onResume() }
             noteOverlay.visible = false
             handOverlay.menuVisible = false
+            browserAddress.clearFocus()
+            browserKeyboard.visibility = View.GONE
             if (browserPages.all { it.url == null }) {
                 browserAddress.setText("https://www.google.com")
                 browserPages.forEach { it.loadUrl("https://www.google.com") }
             }
         } else {
             browserPinchLatched = false
+            browserDragPoint = null
+            browserResizeStartDistance = 0f
+            browserKeyboard.visibility = View.GONE
+            browserAddress.clearFocus()
             browserPages.forEach { it.onPause() }
         }
     }
