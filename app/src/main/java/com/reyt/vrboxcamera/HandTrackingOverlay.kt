@@ -42,7 +42,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
         val fitY = if (targetAspect > sourceAspect) 1f else targetAspect / sourceAspect
         val top = 0.5f + fitY * 0.14f
         val bottom = 0.5f + fitY * 0.46f
-        return floatArrayOf(0.23f, 0.35f, 0.37f, 0.49f, 0.51f, 0.63f, 0.65f, 0.77f, top, bottom)
+        return floatArrayOf(0.08f, 0.23f, 0.26f, 0.41f, 0.44f, 0.59f, 0.62f, 0.77f, 0.80f, 0.95f, top, bottom)
     }
 
     fun toEyePoint(point: Pair<Float, Float>): Pair<Float, Float> {
@@ -57,8 +57,8 @@ class HandTrackingOverlay(context: Context) : View(context) {
 
     fun menuHit(point: Pair<Float, Float>): Int {
         val b = menuBounds()
-        if (point.second !in b[8]..b[9]) return -1
-        for (button in 0..3) {
+        if (point.second !in b[10]..b[11]) return -1
+        for (button in 0..4) {
             if (point.first in b[button * 2]..b[button * 2 + 1]) return button
         }
         return -1
@@ -130,14 +130,14 @@ class HandTrackingOverlay(context: Context) : View(context) {
             val c = cursor
             val b = menuBounds()
             val hit = c?.let { menuHit(it) } ?: -1
-            val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "✕")
+            val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "🌐 БРАУЗЕР", "✕")
             for (eye in 0..1) {
                 val offset = eye * eyeWidth
                 for (button in 0..3) {
                     val left = offset + eyeWidth * b[button * 2]
                     val right = offset + eyeWidth * b[button * 2 + 1]
-                    val top = height * b[8]
-                    val bottom = height * b[9]
+                    val top = height * b[10]
+                    val bottom = height * b[11]
                     p.style = Paint.Style.FILL
                     p.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
                     canvas.drawRoundRect(left, top, right, bottom, height * 0.018f, height * 0.018f, p)
