@@ -40,7 +40,7 @@ class NoteOverlay(context: Context) : View(context) {
     private fun isFist(hand: TrackedHand): Boolean = hand.gesture == "Closed_Fist" && hand.gestureScore >= 0.72f
 
     private fun isPinch(hand: List<Pair<Float, Float>>): Boolean {
-        return distance(hand[4], hand[8]) / distance(hand[0], hand[9]).coerceAtLeast(.025f) < .30f
+        return distance(hand[4], hand[8]) / distance(hand[0], hand[9]).coerceAtLeast(.03f) < .22f
     }
 
     fun updateHands(hands: List<TrackedHand>) {
