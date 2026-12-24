@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordingMenu: LinearLayout
     private lateinit var torchButton: Button
     private var torchOn = false
+    private var pinchArmed = false
     private var palmHoldStartedMs = 0L
     private var palmReleaseStartedMs = 0L
     private var palmGestureLatched = false
@@ -419,6 +420,10 @@ class MainActivity : AppCompatActivity() {
             palmHoldStartedMs = 0L
             palmReleaseStartedMs = 0L
             palmGestureLatched = false
+            pinchArmed = false
+            handOverlay.cursor = null
+            handOverlay.pinching = false
+            handOverlay.menuVisible = false
             return
         }
         fun isOpenPalm(points: List<Pair<Float, Float>>): Boolean {
@@ -439,6 +444,32 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val now = android.os.SystemClock.elapsedRealtime()
+        // Use the same hand for cursor and pinch; release before the next click.
+        val hand = hands.firstOrNull { it.size >= 21 }
+        if (handOverlay.menuVisible && hand != null) {
+            fun dist(a: Int, b: Int): Float {
+                val dx = hand[a].first - hand[b].first
+                val dy = hand[a].second - hand[b].second
+                return kotlin.math.sqrt(dx * dx + dy * dy)
+            }
+            val scale = dist(0, 9).coerceAtLeast(0.025f)
+            val ratio = dist(4, 8) / scale
+            val point = handOverlay.toEyePoint(hand[8])
+            handOverlay.cursor = point
+            handOverlay.pinching = ratio < 0.30f
+            if (ratio > 0.48f) pinchArmed = true
+            if (ratio < 0.30f && pinchArmed) {
+                pinchArmed = false
+                when (handOverlay.menuHit(point)) {
+                    0 -> { handOverlay.menuVisible = false; stopRecording(); return }
+                    1 -> toggleTorch()
+                }
+            }
+        } else {
+            handOverlay.cursor = null
+            handOverlay.pinching = false
+            pinchArmed = false
+        }
         val open = hands.any { isOpenPalm(it) }
         if (!open) {
             palmHoldStartedMs = 0L
@@ -450,8 +481,8 @@ class MainActivity : AppCompatActivity() {
         if (palmGestureLatched) return
         if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
         if (now - palmHoldStartedMs >= 2000L) {
-            recordingMenu.visibility = if (recordingMenu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            stopButton.visibility = View.VISIBLE
+            handOverlay.menuVisible = !handOverlay.menuVisible
+            pinchArmed = false
             palmGestureLatched = true
             palmHoldStartedMs = 0L
         }
@@ -459,6 +490,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateTorchLabel(enabled: Boolean) {
         torchOn = enabled
+        handOverlay.torchEnabled = enabled
         torchButton.text = if (enabled) "ФОНАРИК • ВКЛ" else "ФОНАРИК • ВЫКЛ"
     }
 
@@ -891,7 +923,7 @@ class MainActivity : AppCompatActivity() {
                         recordingActive = true
                         recordDot.visibility = View.VISIBLE
                         setMenuVisible(false)
-                        recordingMenu.visibility = View.GONE
+                        handOverlay.menuVisible = false
                         recordButton.isEnabled = true
                         recordButton.text = "● ИДЁТ ЗАПИСЬ"
                         status.text = "ЗАПИСЬ ШИРИКА • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
@@ -936,7 +968,7 @@ class MainActivity : AppCompatActivity() {
         camera2RecordingActive = false
         recordingActive = false
         if (::recordDot.isInitialized) recordDot.visibility = View.GONE
-        recordingMenu.visibility = View.GONE
+        handOverlay.menuVisible = false
         setMenuVisible(true)
         recordButton.isEnabled = true
         recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
@@ -1406,7 +1438,7 @@ class MainActivity : AppCompatActivity() {
                     recordingActive = true
                     recordDot.visibility = View.VISIBLE
                     setMenuVisible(false)
-                    recordingMenu.visibility = View.GONE
+                    handOverlay.menuVisible = false
                     recordButton.isEnabled = true
                     recordButton.text = "● ИДЁТ ЗАПИСЬ"
                     status.text = "ЗАПИСЬ ИДЁТ • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
@@ -1415,7 +1447,7 @@ class MainActivity : AppCompatActivity() {
                     recording = null
                     recordingActive = false
                     recordDot.visibility = View.GONE
-                    recordingMenu.visibility = View.GONE
+                    handOverlay.menuVisible = false
                     setMenuVisible(true)
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
@@ -1444,7 +1476,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         recording?.stop()
-        recordingMenu.visibility = View.GONE
+        handOverlay.menuVisible = false
         status.text = "Завершаю сохранение видео…"
     }
 
