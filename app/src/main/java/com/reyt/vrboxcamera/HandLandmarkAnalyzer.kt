@@ -100,7 +100,9 @@ class HandLandmarkAnalyzer(
             lastTimestampMs = timestampMs
             val result = landmarker.detectForVideo(mpImage, timestampMs)
             onHands(result.landmarks().map { landmarks ->
-                landmarks.map { point -> Pair(point.x(), point.y()) }
+                // The preview shader mirrors the camera image horizontally after rotation.
+                // Mirror landmarks in the same coordinate space so the skeleton overlays the hand.
+                landmarks.map { point -> Pair(1f - point.x(), point.y()) }
             })
         } finally {
             bitmap.recycle()
