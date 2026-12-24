@@ -24,6 +24,7 @@ class NoteOverlay(context: Context) : View(context) {
     private var dragPoint: Pair<Float, Float>? = null
     private var pinchLatched = false
     private var lastKeyAt = 0L
+    private var pinchStableFrames = 0
     private var resizeStartDistance = 0f
     private var resizeStartScale = 1f
     private var resizeStartCenter: Pair<Float, Float>? = null
@@ -34,23 +35,15 @@ class NoteOverlay(context: Context) : View(context) {
         return sqrt(dx * dx + dy * dy)
     }
 
-    private fun isFist(hand: List<Pair<Float, Float>>): Boolean {
-        if (hand.size < 21) return false
-        val wrist = hand[0]
-        val fingerPairs = listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)
-        val curled = fingerPairs.count { (tip, pip) ->
-            distance(hand[tip], wrist) < distance(hand[pip], wrist) * 0.92f
-        }
-        return curled >= 3
-    }
+    private fun isFist(hand: TrackedHand): Boolean = hand.gesture == "Closed_Fist" && hand.gestureScore >= 0.72f
 
     private fun isPinch(hand: List<Pair<Float, Float>>): Boolean {
         return distance(hand[4], hand[8]) / distance(hand[0], hand[9]).coerceAtLeast(.025f) < .30f
     }
 
-    fun updateHands(hands: List<List<Pair<Float, Float>>>) {
+    fun updateHands(hands: List<TrackedHand>) {
         if (!visible) return
-        val valid = hands.filter { it.size >= 21 }
+        val valid = hands.filter { it.landmarks.size >= 21 }
         processHands(valid)
         postInvalidateOnAnimation()
     }
@@ -63,14 +56,14 @@ class NoteOverlay(context: Context) : View(context) {
         y = y.coerceIn(.01f, (1f - noteHeight()).coerceAtLeast(.01f))
     }
 
-    private fun processHands(hands: List<List<Pair<Float, Float>>>) {
+    private fun processHands(hands: List<TrackedHand>) {
         val now = android.os.SystemClock.elapsedRealtime()
         val fists = hands.filter { isFist(it) }
 
         // Two fists: pinch the window between the two index-finger positions.
         if (fists.size >= 2) {
-            val left = fists.minBy { it[8].first }[8]
-            val right = fists.maxBy { it[8].first }[8]
+            val left = fists.minBy { it.landmarks[8].first }.landmarks[8]
+            val right = fists.maxBy { it.landmarks[8].first }.landmarks[8]
             val currentDistance = distance(left, right).coerceAtLeast(.04f)
             val center = Pair((left.first + right.first) / 2f, (left.second + right.second) / 2f)
             if (resizeStartDistance <= 0f) {
@@ -100,7 +93,7 @@ class NoteOverlay(context: Context) : View(context) {
         // One fist grabs the note anywhere, including outside its visible bounds.
         val fist = fists.firstOrNull()
         if (fist != null) {
-            val point = fist[8]
+            val point = fist.landmarks[8]
             val old = dragPoint
             if (old != null) {
                 x += point.first - old.first
@@ -114,12 +107,15 @@ class NoteOverlay(context: Context) : View(context) {
         dragPoint = null
 
         // Pinch is reserved for the keyboard and the separate floating close button.
-        val hand = hands.firstOrNull { isPinch(it) }
+        val hand = hands.firstOrNull { isPinch(it.landmarks) }
         if (hand == null) {
             pinchLatched = false
+            pinchStableFrames = 0
             return
         }
-        val point = hand[8]
+        pinchStableFrames++
+        if (pinchStableFrames < 3) return
+        val point = hand.landmarks[8]
         val closeLeft = x + noteWidth() + .012f
         val closeRight = closeLeft + .075f
         val closeTop = y
