@@ -104,10 +104,10 @@ class HandLandmarkAnalyzer(
             val timestampMs = (timestampNs / 1_000_000L).coerceAtLeast(lastTimestampMs + 1L)
             lastTimestampMs = timestampMs
             val result = landmarker.detectForVideo(mpImage, timestampMs)
+            // Keep MediaPipe's coordinates unchanged. The overlay shares the preview's
+            // display coordinate space; a second horizontal flip made the skeleton mirrored.
             onHands(result.landmarks().map { landmarks ->
-                // The preview shader mirrors the camera image horizontally after rotation.
-                // Mirror landmarks in the same coordinate space so the skeleton overlays the hand.
-                landmarks.map { point -> Pair(1f - point.x(), point.y()) }
+                landmarks.map { point -> Pair(point.x(), point.y()) }
             })
         } finally {
             bitmap.recycle()
@@ -121,8 +121,10 @@ class HandLandmarkAnalyzer(
         vBuffer: ByteBuffer, vRowStride: Int, vPixelStride: Int,
         rotationDegrees: Int
     ): Bitmap {
-        val outW = (width / 2).coerceAtLeast(1)
-        val outH = (height / 2).coerceAtLeast(1)
+        // 320x180 from a 1280x720 stream is enough for hand landmarks and
+        // substantially reduces CPU conversion and MediaPipe inference time.
+        val outW = (width / 4).coerceAtLeast(1)
+        val outH = (height / 4).coerceAtLeast(1)
         val yBase = yBuffer.position()
         val uBase = uBuffer.position()
         val vBase = vBuffer.position()
