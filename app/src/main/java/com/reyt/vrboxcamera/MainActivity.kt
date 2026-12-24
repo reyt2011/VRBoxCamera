@@ -96,19 +96,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var noteOverlay: NoteOverlay
     private lateinit var handTrackingStatus: TextView
     private lateinit var browserLayer: FrameLayout
-    private lateinit var browserAddress: EditText
+    private lateinit var browserAddress: TextView
+    private val browserAddressViews = mutableListOf<TextView>()
     private val browserPages = mutableListOf<WebView>()
+    private val browserKeyboards = mutableListOf<LinearLayout>()
+    private lateinit var browserStereoWindow: LinearLayout
+    private lateinit var spatialCubeOverlay: SpatialCubeOverlay
+    private var cubeResizeStartDistance = 0f
+    private var cubeResizeStartScale = 1f
     private var browserVisible = false
     private var browserPinchLatched = false
-    private lateinit var browserKeyboard: LinearLayout
+    private var browserKeyboardRussian = true
     private var browserKeyboardRussian = true
     private var browserDragPoint: Pair<Float, Float>? = null
     private var browserResizeStartDistance = 0f
-    private var browserResizeStartWidth = 0
-    private var browserResizeStartHeight = 0
-    private var browserResizeStartLeft = 0
-    private var browserResizeStartTop = 0
+    private var browserResizeStartScale = 1f
     private var browserResizeStartCenter: Pair<Float, Float>? = null
+    private var browserDragStartTranslation = Pair(0f, 0f)
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var handAnalysis: ImageAnalysis? = null
@@ -184,44 +188,56 @@ class MainActivity : AppCompatActivity() {
         previewArea.addView(stereoPreview, FrameLayout.LayoutParams(-1, -1))
         browserLayer = FrameLayout(this).apply {
             visibility = View.GONE
-            setBackgroundColor(0xEE080B12.toInt())
             isClickable = true
+            clipChildren = false
         }
-        val browserRoot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val browserToolbar = LinearLayout(this).apply {
+        browserStereoWindow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(5), dp(6), dp(5))
-            background = rounded(0xDD172235.toInt(), 8)
+            gravity = Gravity.CENTER
+            background = rounded(0xEE080B12.toInt(), 12)
+            elevation = dp(8).toFloat()
         }
-        browserAddress = EditText(this).apply {
-            setSingleLine(true)
-            hint = "https:// сайты"
-            textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
-            setHintTextColor(0xFF9EACC2.toInt())
-            setPadding(dp(10), 0, dp(10), 0)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO
-            setBackgroundColor(0x663B4D66)
-            showSoftInputOnFocus = false
-            setOnFocusChangeListener { _, focused ->
-                if (::browserKeyboard.isInitialized) browserKeyboard.visibility = if (focused) View.VISIBLE else View.GONE
+        repeat(2) { eye ->
+            val eyeRoot = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                background = rounded(0xEE080B12.toInt(), 10)
             }
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) { loadBrowserAddress(); true } else false
+            val toolbar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                background = rounded(0xDD172235.toInt(), 8)
             }
-        }
-        browserToolbar.addView(browserAddress, LinearLayout.LayoutParams(0, dp(42), 1f))
-        val goButton = Button(this).apply { text = "ПЕРЕЙТИ"; textSize = 10f; setOnClickListener { loadBrowserAddress() } }
-        styleButton(goButton, 0xFF245A85.toInt(), 0xFFFFFFFF.toInt(), 8)
-        browserToolbar.addView(goButton, LinearLayout.LayoutParams(dp(82), dp(42)).apply { leftMargin = dp(5) })
-        val closeBrowserButton = Button(this).apply { text = "✕"; textSize = 15f; setOnClickListener { toggleBrowser(false) } }
-        styleButton(closeBrowserButton, 0xFF71333D.toInt(), 0xFFFFFFFF.toInt(), 8)
-        browserToolbar.addView(closeBrowserButton, LinearLayout.LayoutParams(dp(46), dp(42)).apply { leftMargin = dp(5) })
-        browserRoot.addView(browserToolbar, LinearLayout.LayoutParams(-1, dp(38)))
-        val browserEyes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        repeat(2) {
+            val addressView = TextView(this).apply {
+                text = "https://www.google.com"
+                hint = "Адрес / поиск"
+                textSize = 10f
+                setTextColor(0xFFFFFFFF.toInt())
+                setPadding(dp(6), 0, dp(4), 0)
+                gravity = Gravity.CENTER_VERTICAL
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                background = rounded(0x663B4D66, 6)
+                setOnClickListener { browserKeyboards.forEach { it.visibility = View.VISIBLE } }
+            }
+            browserAddressViews.add(addressView)
+            if (eye == 0) browserAddress = addressView
+            toolbar.addView(addressView, LinearLayout.LayoutParams(0, dp(30), 1f))
+            val go = Button(this).apply {
+                text = "GO"; textSize = 9f
+                setOnClickListener { loadBrowserAddress() }
+            }
+            styleButton(go, 0xFF245A85.toInt(), 0xFFFFFFFF.toInt(), 6)
+            toolbar.addView(go, LinearLayout.LayoutParams(dp(38), dp(30)).apply { leftMargin = dp(2) })
+            val close = Button(this).apply {
+                text = "✕"; textSize = 12f
+                setOnClickListener { toggleBrowser(false) }
+            }
+            styleButton(close, 0xFF71333D.toInt(), 0xFFFFFFFF.toInt(), 6)
+            toolbar.addView(close, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2) })
+            eyeRoot.addView(toolbar, LinearLayout.LayoutParams(-1, dp(34)))
+
             val page = WebView(this).apply {
                 settings.javaScriptEnabled = true
                 settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -232,25 +248,30 @@ class MainActivity : AppCompatActivity() {
                 settings.loadWithOverviewMode = true
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String) {
-                        if (browserPages.firstOrNull() === view) browserAddress.setText(url)
+                        if (eye == 0) browserAddressViews.forEach { it.text = url }
                     }
                 }
                 webChromeClient = WebChromeClient()
                 setBackgroundColor(0xFF101722.toInt())
             }
             browserPages.add(page)
-            browserEyes.addView(page, LinearLayout.LayoutParams(0, -1, 1f))
+            eyeRoot.addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
+            val keyboard = buildBrowserKeyboard()
+            keyboard.visibility = View.GONE
+            browserKeyboards.add(keyboard)
+            eyeRoot.addView(keyboard, LinearLayout.LayoutParams(-1, dp(70)))
+            browserStereoWindow.addView(eyeRoot, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            })
         }
-        browserRoot.addView(browserEyes, LinearLayout.LayoutParams(-1, 0, 1f))
-        browserKeyboard = buildBrowserKeyboard()
-        browserKeyboard.visibility = View.GONE
-        browserRoot.addView(browserKeyboard, LinearLayout.LayoutParams(-1, dp(72)))
-        browserLayer.addView(browserRoot, FrameLayout.LayoutParams(-1, -1))
-        previewArea.addView(browserLayer, FrameLayout.LayoutParams(dp(560), dp(360)))
+        browserLayer.addView(browserStereoWindow, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * .84f).toInt(), (resources.displayMetrics.heightPixels * .92f).toInt(), Gravity.CENTER))
+        previewArea.addView(browserLayer, FrameLayout.LayoutParams(-1, -1))
         handOverlay = HandTrackingOverlay(this).apply { isClickable = false }
         previewArea.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
         noteOverlay = NoteOverlay(this).apply { isClickable = false }
         previewArea.addView(noteOverlay, FrameLayout.LayoutParams(-1, -1))
+        spatialCubeOverlay = SpatialCubeOverlay(this).apply { isClickable = false }
+        previewArea.addView(spatialCubeOverlay, FrameLayout.LayoutParams(-1, -1))
         handTrackingStatus = TextView(this).apply {
             text = "РУКА НЕ НАЙДЕНА"
             textSize = 11f
