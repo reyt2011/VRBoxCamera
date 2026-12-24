@@ -139,8 +139,10 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         val eyeWidth = (viewWidth / 2).coerceAtLeast(1)
         val targetAspect = eyeWidth.toFloat() / viewHeight.toFloat()
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
-        val rotated = rotationDegrees % 180 != 0
-        val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
+        // Keep the displayed camera image in a fixed 16:9 presentation frame.
+        // Do not derive the fit from the rotated sensor buffer: that caused pillarboxing
+        // and made the image appear incorrectly narrow on the user's headset.
+        val sourceAspect = 16f / 9f
         // CONTAIN: preserve the complete native camera frame and its aspect ratio.
         // Each eye gets the full 16:9 frame with its proportions preserved; unused viewport space is letterboxed,
         // never stretched or cropped.
