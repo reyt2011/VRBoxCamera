@@ -8,11 +8,12 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.view.View
 
+/** Display modes for the same live landmark stream. Rendering never controls tracking. */
+enum class HandVisualMode { COLORED, SKELETON, HIDDEN }
+
 /**
- * Stylized 2.5D hand model driven by the live 21 MediaPipe landmarks.
- * Each finger has its own color; rounded tapered-looking segments, shaded joints
- * and a translucent palm make it read as a small 3D hand instead of a wire skeleton.
- * The same model is drawn in both stereo eye regions.
+ * Stereo hand visualization driven by 21 joint landmarks.
+ * Tracking and gesture processing continue regardless of the selected visual mode.
  */
 class HandTrackingOverlay(context: Context) : View(context) {
     init {
@@ -20,6 +21,9 @@ class HandTrackingOverlay(context: Context) : View(context) {
     }
 
     @Volatile private var hands: List<TrackedHand> = emptyList()
+
+    var visualMode: HandVisualMode = HandVisualMode.COLORED
+        set(value) { field = value; invalidate() }
 
     private val fingerColors = intArrayOf(
         0xFFFFB74D.toInt(), // thumb - orange
@@ -130,6 +134,40 @@ class HandTrackingOverlay(context: Context) : View(context) {
         jointPaint.shader = null
     }
 
+
+    private fun drawSkeleton(canvas: Canvas, hand: List<Pair<Float, Float>>,
+                             eyeOffset: Float, contentW: Float, contentH: Float) {
+        if (hand.size < 21) return
+        fun x(i: Int) = eyeOffset + contentW / 2f + (hand[i].first - .5f) * contentW
+        fun y(i: Int) = height / 2f + (hand[i].second - .5f) * contentH
+
+        val links = arrayOf(
+            intArrayOf(0, 1, 2, 3, 4),
+            intArrayOf(0, 5, 6, 7, 8),
+            intArrayOf(0, 9, 10, 11, 12),
+            intArrayOf(0, 13, 14, 15, 16),
+            intArrayOf(0, 17, 18, 19, 20),
+            intArrayOf(5, 9, 13, 17, 5)
+        )
+        bonePaint.shader = null
+        bonePaint.color = 0xFF75D9FF.toInt()
+        bonePaint.strokeWidth = maxOf(2.5f, height * .0045f)
+        for (chain in links) {
+            for (i in 0 until chain.size - 1) {
+                val a = chain[i]; val b = chain[i + 1]
+                canvas.drawLine(x(a), y(a), x(b), y(b), bonePaint)
+            }
+        }
+        jointPaint.shader = null
+        for (i in 0 until 21) {
+            val radius = if (i == 0 || i == 5 || i == 9 || i == 13 || i == 17) {
+                maxOf(4f, height * .007f)
+            } else maxOf(3f, height * .005f)
+            jointPaint.color = if (i == 0) 0xFFFFC857.toInt() else 0xFFF2FAFF.toInt()
+            canvas.drawCircle(x(i), y(i), radius, jointPaint)
+        }
+    }
+
     private fun lighten(color: Int, factor: Float): Int {
         val r = (((color shr 16) and 255) * factor).toInt().coerceAtMost(255)
         val g = (((color shr 8) and 255) * factor).toInt().coerceAtMost(255)
@@ -193,8 +231,13 @@ class HandTrackingOverlay(context: Context) : View(context) {
 
         for (tracked in hands) {
             if (tracked.landmarks.size < 21) continue
+            if (visualMode == HandVisualMode.HIDDEN) continue
             for (eye in 0..1) {
-                drawHandModel(canvas, tracked.landmarks, eye * eyeWidth, eyeWidth, contentW, contentH)
+                when (visualMode) {
+                    HandVisualMode.COLORED -> drawHandModel(canvas, tracked.landmarks, eye * eyeWidth, eyeWidth, contentW, contentH)
+                    HandVisualMode.SKELETON -> drawSkeleton(canvas, tracked.landmarks, eye * eyeWidth, contentW, contentH)
+                    HandVisualMode.HIDDEN -> Unit
+                }
             }
         }
 
