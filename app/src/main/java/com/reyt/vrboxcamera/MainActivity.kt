@@ -423,60 +423,54 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // Hold an open palm for two seconds. A release is required before the next toggle.
-    // Called on the UI thread by both CameraX and Camera2 hand analyzers.
+    // Any detected hand can open the menu and operate it independently.
+    // Hold one open palm for two seconds; use that same hand to point and pinch.
     private fun updatePalmMenuGesture(hands: List<List<Pair<Float, Float>>>) {
-        // Gesture menu must work before recording starts as well as during recording.
+        fun distance(points: List<Pair<Float, Float>>, a: Int, b: Int): Float {
+            val dx = points[a].first - points[b].first
+            val dy = points[a].second - points[b].second
+            return kotlin.math.sqrt(dx * dx + dy * dy)
+        }
         fun isOpenPalm(points: List<Pair<Float, Float>>): Boolean {
             if (points.size < 21) return false
-            fun distance(a: Int, b: Int): Float {
-                val dx = points[a].first - points[b].first
-                val dy = points[a].second - points[b].second
-                return kotlin.math.sqrt(dx * dx + dy * dy)
-            }
-            // Tolerant open-palm check: require at least three fingers extended.
-            // Avoid strict joint-straightness checks, which flicker with camera angle
-            // and hand rotation in the headset.
             val extended = listOf(5, 9, 13, 17).count { base ->
-                val tipFromWrist = distance(0, base + 3)
-                val jointFromWrist = distance(0, base + 2)
-                val baseFromWrist = distance(0, base)
-                tipFromWrist > baseFromWrist * 1.18f &&
-                    tipFromWrist > jointFromWrist * 1.06f
+                val tip = distance(points, 0, base + 3)
+                val joint = distance(points, 0, base + 2)
+                val root = distance(points, 0, base)
+                tip > root * 1.18f && tip > joint * 1.06f
             }
             return extended >= 3
         }
         val now = android.os.SystemClock.elapsedRealtime()
-        // Two-hand control: the leftmost hand points, the rightmost hand confirms with a pinch.
         val validHands = hands.filter { it.size >= 21 }.sortedBy { it[9].first }
-        if (handOverlay.menuVisible && validHands.size >= 2) {
-            val pointerHand = validHands.first()
-            val confirmHand = validHands.last()
-            fun distance(hand: List<Pair<Float, Float>>, a: Int, b: Int): Float {
-                val dx = hand[a].first - hand[b].first
-                val dy = hand[a].second - hand[b].second
-                return kotlin.math.sqrt(dx * dx + dy * dy)
-            }
-            val ratio = distance(confirmHand, 4, 8) / distance(confirmHand, 0, 9).coerceAtLeast(0.025f)
-            val point = handOverlay.toEyePoint(pointerHand[8])
-            handOverlay.cursor = point
-            handOverlay.pinching = ratio < 0.30f
-            if (ratio > 0.48f) pinchArmed = true
-            if (ratio < 0.30f && pinchArmed) {
-                pinchArmed = false
-                when (handOverlay.menuHit(point)) {
-                    0 -> { handOverlay.menuVisible = false; if (recordingActive) stopRecording(); return }
-                    1 -> toggleTorch()
-                    2 -> { noteOverlay.visible = true; handOverlay.menuVisible = false; return }
-                    3 -> { handOverlay.menuVisible = false; handOverlay.cursor = null; handOverlay.pinching = false; return }
+        if (handOverlay.menuVisible && validHands.isNotEmpty()) {
+            var selected = false
+            var shownCursor: Pair<Float, Float>? = null
+            var shownPinch = false
+            for (hand in validHands) {
+                val ratio = distance(hand, 4, 8) / distance(hand, 0, 9).coerceAtLeast(0.025f)
+                val point = handOverlay.toEyePoint(hand[8])
+                if (shownCursor == null) { shownCursor = point; shownPinch = ratio < 0.30f }
+                if (ratio > 0.48f) pinchArmed = true
+                if (ratio < 0.30f && pinchArmed) {
+                    pinchArmed = false
+                    when (handOverlay.menuHit(point)) {
+                        0 -> { handOverlay.menuVisible = false; if (recordingActive) stopRecording(); selected = true }
+                        1 -> { toggleTorch(); selected = true }
+                        2 -> { noteOverlay.visible = true; handOverlay.menuVisible = false; selected = true }
+                        3 -> { handOverlay.menuVisible = false; selected = true }
+                    }
+                    if (selected) break
                 }
             }
+            handOverlay.cursor = shownCursor
+            handOverlay.pinching = shownPinch
         } else {
             handOverlay.cursor = null
             handOverlay.pinching = false
             pinchArmed = false
         }
-        val open = validHands.size >= 2 && isOpenPalm(validHands.first()) && isOpenPalm(validHands.last())
+        val open = validHands.any { isOpenPalm(it) }
         if (!open) {
             palmHoldStartedMs = 0L
             if (palmReleaseStartedMs == 0L) palmReleaseStartedMs = now
