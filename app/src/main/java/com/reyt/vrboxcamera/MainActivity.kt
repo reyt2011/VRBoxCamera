@@ -648,7 +648,7 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             handAnalyzer = analyzer
-            analyzer.setRotationAdjustmentDegrees(rotationAdjustmentDegrees)
+            analyzer.setRotationAdjustmentDegrees(trackerRotationAdjustmentDegrees)
             val manager = getSystemService(CAMERA_SERVICE) as CameraManager
             val map = manager.getCameraCharacteristics(id)
                 .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
