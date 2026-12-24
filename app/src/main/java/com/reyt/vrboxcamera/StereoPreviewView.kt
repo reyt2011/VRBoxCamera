@@ -65,13 +65,13 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     }
 
     // Supplies the same OpenGL texture surface directly to Camera2 for hidden vendor IDs.
-    fun camera2Surface(callback: (Surface) -> Unit) {
+    fun camera2Surface(baseRotationDegrees: Int, callback: (Surface) -> Unit) {
         queueEvent {
             val st = cameraTexture ?: return@queueEvent
             try {
                 bufferWidth = 1280
                 bufferHeight = 720
-                rotationDegrees = 90
+                rotationDegrees = ((baseRotationDegrees % 360) + 360) % 360
                 st.setDefaultBufferSize(bufferWidth, bufferHeight)
                 cameraSurface?.release()
                 val surface = Surface(st)
