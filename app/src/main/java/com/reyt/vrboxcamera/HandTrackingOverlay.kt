@@ -38,6 +38,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
     }
     fun menuHit(point: Pair<Float, Float>): Int {
         val x = point.first
+        if (x in 0.72f..0.95f && point.second in 0.08f..0.24f) return 2
         if (point.second !in 0.72f..0.90f) return -1
         return when (x) {
             in 0.10f..0.48f -> 0
@@ -113,6 +114,17 @@ class HandTrackingOverlay(context: Context) : View(context) {
                     val label = if (button == 0) "СТОП" else if (torchEnabled) "ФОНАРЬ ВКЛ" else "ФОНАРЬ ВЫКЛ"
                     canvas.drawText(label, (left + right) / 2f, (top + bottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
                 }
+                val closeLeft = offset + eyeWidth * 0.72f
+                val closeRight = offset + eyeWidth * 0.95f
+                val closeTop = height * 0.08f
+                val closeBottom = height * 0.24f
+                p.style = Paint.Style.FILL
+                p.color = if (hit == 2) 0xFF247C67.toInt() else 0xE6223042.toInt()
+                canvas.drawRoundRect(closeLeft, closeTop, closeRight, closeBottom, height * 0.025f, height * 0.025f, p)
+                p.color = 0xFFFFFFFF.toInt()
+                p.textAlign = Paint.Align.CENTER
+                p.textSize = minOf(eyeWidth * 0.035f, height * 0.045f)
+                canvas.drawText("ЗАКРЫТЬ", (closeLeft + closeRight) / 2f, (closeTop + closeBottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
                 if (c != null) {
                     val x = offset + c.first * eyeWidth
                     val y = c.second * height
