@@ -8,6 +8,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker.HandLandmarkerOptions
@@ -31,7 +32,7 @@ class HandLandmarkAnalyzer(
         // do not support it reliably, so fall back to the CPU implementation automatically.
         fun createOptions(useGpu: Boolean): HandLandmarkerOptions {
             val baseBuilder = BaseOptions.builder().setModelAssetPath("hand_landmarker.task")
-            if (useGpu) baseBuilder.setDelegate(BaseOptions.Delegate.GPU)
+            if (useGpu) baseBuilder.setDelegate(Delegate.GPU)
             return HandLandmarkerOptions.builder()
                 .setBaseOptions(baseBuilder.build())
                 .setRunningMode(RunningMode.VIDEO)
