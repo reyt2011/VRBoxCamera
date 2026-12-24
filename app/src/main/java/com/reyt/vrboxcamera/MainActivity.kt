@@ -662,7 +662,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildBrowserKeyboard(): LinearLayout {
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(3), dp(2), dp(3), dp(2)); background = rounded(0xEE1A2638.toInt(), 8) }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(1), dp(2), dp(1))
+            background = rounded(0xEE1A2638.toInt(), 7)
+        }
         val rows = if (browserKeyboardRussian) listOf(
             listOf("1","2","3","4","5","6","7","8","9","0"),
             listOf("Й","Ц","У","К","Е","Н","Г","Ш","Щ","З","Х"),
@@ -679,37 +684,49 @@ class MainActivity : AppCompatActivity() {
         rows.forEach { keys ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
             keys.forEach { key ->
-                val button = Button(this).apply { text = key; textSize = if (key.length > 3) 8f else 10f; isAllCaps = false; setPadding(dp(1), 0, dp(1), 0); setOnClickListener {
-                    when (key) {
-                        "⌫" -> { val p = browserAddress.selectionStart.coerceAtLeast(0); if (p > 0) browserAddress.text?.delete(p - 1, p) }
-                        "ПРОБЕЛ" -> insertBrowserText(" ")
-                        "ГОТОВО" -> { panel.visibility = View.GONE; browserAddress.clearFocus(); loadBrowserAddress() }
-                        "EN" -> { browserKeyboardRussian = false; rebuildBrowserKeyboard() }
-                        "РУС" -> { browserKeyboardRussian = true; rebuildBrowserKeyboard() }
-                        else -> insertBrowserText(key)
+                val button = Button(this).apply {
+                    text = key; textSize = if (key.length > 3) 7f else 9f; isAllCaps = false
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener {
+                        when (key) {
+                            "⌫" -> {
+                                val current = browserAddress.text.toString()
+                                browserAddressViews.forEach { it.text = current.dropLast(1) }
+                            }
+                            "ПРОБЕЛ" -> insertBrowserText(" ")
+                            "ГОТОВО" -> { browserKeyboards.forEach { it.visibility = View.GONE }; loadBrowserAddress() }
+                            "EN" -> { browserKeyboardRussian = false; rebuildBrowserKeyboard() }
+                            "РУС" -> { browserKeyboardRussian = true; rebuildBrowserKeyboard() }
+                            else -> insertBrowserText(key)
+                        }
                     }
-                } }
-                styleButton(button, 0xFF34465E.toInt(), 0xFFF0F5FF.toInt(), 5)
-                row.addView(button, LinearLayout.LayoutParams(0, dp(13), 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+                }
+                styleButton(button, 0xFF34465E.toInt(), 0xFFF0F5FF.toInt(), 4)
+                row.addView(button, LinearLayout.LayoutParams(0, dp(12), 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
             }
-            panel.addView(row, LinearLayout.LayoutParams(-1, dp(14)))
+            panel.addView(row, LinearLayout.LayoutParams(-1, dp(13)))
         }
         return panel
     }
 
     private fun insertBrowserText(value: String) {
-        val start = browserAddress.selectionStart.coerceAtLeast(0)
-        val end = browserAddress.selectionEnd.coerceAtLeast(0)
-        browserAddress.text?.replace(minOf(start, end), maxOf(start, end), value)
+        val next = browserAddress.text.toString() + value
+        browserAddressViews.forEach { it.text = next }
     }
+
     private fun rebuildBrowserKeyboard() {
-        val parent = browserKeyboard.parent as? android.view.ViewGroup ?: return
-        val index = parent.indexOfChild(browserKeyboard)
-        parent.removeView(browserKeyboard)
-        browserKeyboard = buildBrowserKeyboard()
-        parent.addView(browserKeyboard, index, LinearLayout.LayoutParams(-1, dp(72)))
-        browserKeyboard.visibility = View.VISIBLE
+        for (i in browserKeyboards.indices.reversed()) {
+            val old = browserKeyboards[i]
+            val parent = old.parent as? android.view.ViewGroup ?: continue
+            val index = parent.indexOfChild(old)
+            parent.removeView(old)
+            val fresh = buildBrowserKeyboard()
+            browserKeyboards[i] = fresh
+            parent.addView(fresh, index, LinearLayout.LayoutParams(-1, dp(70)))
+            fresh.visibility = View.VISIBLE
+        }
     }
+
     private fun loadBrowserAddress() {
         var address = browserAddress.text.toString().trim()
         if (address.isBlank()) return
@@ -717,43 +734,36 @@ class MainActivity : AppCompatActivity() {
             address = if (address.contains(".") && !address.contains(" ")) "https://" + address
                 else "https://www.google.com/search?q=" + android.net.Uri.encode(address)
         }
-        browserAddress.setText(address)
+        browserAddressViews.forEach { it.text = address }
         browserPages.forEach { it.loadUrl(address) }
-        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(browserAddress.windowToken, 0)
-        browserAddress.clearFocus()
+        browserKeyboards.forEach { it.visibility = View.GONE }
     }
 
     private fun toggleBrowser(show: Boolean) {
         browserVisible = show
         browserLayer.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
-            browserLayer.post {
-                val parent = browserLayer.parent as? View ?: return@post
-                val w = (parent.width * .84f).toInt().coerceAtLeast(dp(280)).coerceAtMost(parent.width)
-                val h = (parent.height * .92f).toInt().coerceAtLeast(dp(190)).coerceAtMost(parent.height)
-                val lp = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.START)
-                lp.leftMargin = ((parent.width - w) / 2).coerceAtLeast(0)
-                lp.topMargin = ((parent.height - h) / 2).coerceAtLeast(0)
-                browserLayer.layoutParams = lp
-            }
+            browserStereoWindow.scaleX = 1f
+            browserStereoWindow.scaleY = 1f
+            browserStereoWindow.translationX = 0f
+            browserStereoWindow.translationY = 0f
             browserPages.forEach { it.onResume() }
             noteOverlay.visible = false
             handOverlay.menuVisible = false
-            browserAddress.clearFocus()
-            browserKeyboard.visibility = View.GONE
+            browserKeyboards.forEach { it.visibility = View.GONE }
             if (browserPages.all { it.url == null }) {
-                browserAddress.setText("https://www.google.com")
+                browserAddressViews.forEach { it.text = "https://www.google.com" }
                 browserPages.forEach { it.loadUrl("https://www.google.com") }
             }
         } else {
             browserPinchLatched = false
             browserDragPoint = null
             browserResizeStartDistance = 0f
-            browserKeyboard.visibility = View.GONE
-            browserAddress.clearFocus()
+            browserKeyboards.forEach { it.visibility = View.GONE }
             browserPages.forEach { it.onPause() }
         }
     }
+
     private fun updateTorchLabel(enabled: Boolean) {
         torchOn = enabled
         handOverlay.torchEnabled = enabled
