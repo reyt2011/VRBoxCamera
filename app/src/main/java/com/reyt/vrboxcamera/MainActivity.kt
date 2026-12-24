@@ -219,11 +219,12 @@ class MainActivity : AppCompatActivity() {
         val closeBrowserButton = Button(this).apply { text = "✕"; textSize = 15f; setOnClickListener { toggleBrowser(false) } }
         styleButton(closeBrowserButton, 0xFF71333D.toInt(), 0xFFFFFFFF.toInt(), 8)
         browserToolbar.addView(closeBrowserButton, LinearLayout.LayoutParams(dp(46), dp(42)).apply { leftMargin = dp(5) })
-        browserRoot.addView(browserToolbar, LinearLayout.LayoutParams(-1, dp(54)))
+        browserRoot.addView(browserToolbar, LinearLayout.LayoutParams(-1, dp(38)))
         val browserEyes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         repeat(2) {
             val page = WebView(this).apply {
                 settings.javaScriptEnabled = true
+                settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                 settings.domStorageEnabled = true
                 settings.loadsImagesAutomatically = true
                 settings.mediaPlaybackRequiresUserGesture = false
@@ -243,7 +244,7 @@ class MainActivity : AppCompatActivity() {
         browserRoot.addView(browserEyes, LinearLayout.LayoutParams(-1, 0, 1f))
         browserKeyboard = buildBrowserKeyboard()
         browserKeyboard.visibility = View.GONE
-        browserRoot.addView(browserKeyboard, LinearLayout.LayoutParams(-1, dp(148)))
+        browserRoot.addView(browserKeyboard, LinearLayout.LayoutParams(-1, dp(72)))
         browserLayer.addView(browserRoot, FrameLayout.LayoutParams(-1, -1))
         previewArea.addView(browserLayer, FrameLayout.LayoutParams(dp(560), dp(360)))
         handOverlay = HandTrackingOverlay(this).apply { isClickable = false }
@@ -668,9 +669,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 } }
                 styleButton(button, 0xFF34465E.toInt(), 0xFFF0F5FF.toInt(), 5)
-                row.addView(button, LinearLayout.LayoutParams(0, dp(25), 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+                row.addView(button, LinearLayout.LayoutParams(0, dp(13), 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
             }
-            panel.addView(row, LinearLayout.LayoutParams(-1, dp(28)))
+            panel.addView(row, LinearLayout.LayoutParams(-1, dp(14)))
         }
         return panel
     }
@@ -685,7 +686,7 @@ class MainActivity : AppCompatActivity() {
         val index = parent.indexOfChild(browserKeyboard)
         parent.removeView(browserKeyboard)
         browserKeyboard = buildBrowserKeyboard()
-        parent.addView(browserKeyboard, index, LinearLayout.LayoutParams(-1, dp(148)))
+        parent.addView(browserKeyboard, index, LinearLayout.LayoutParams(-1, dp(72)))
         browserKeyboard.visibility = View.VISIBLE
     }
     private fun loadBrowserAddress() {
@@ -707,8 +708,8 @@ class MainActivity : AppCompatActivity() {
         if (show) {
             browserLayer.post {
                 val parent = browserLayer.parent as? View ?: return@post
-                val w = (parent.width * .76f).toInt().coerceAtLeast(dp(280)).coerceAtMost(parent.width)
-                val h = (parent.height * .78f).toInt().coerceAtLeast(dp(190)).coerceAtMost(parent.height)
+                val w = (parent.width * .84f).toInt().coerceAtLeast(dp(280)).coerceAtMost(parent.width)
+                val h = (parent.height * .92f).toInt().coerceAtLeast(dp(190)).coerceAtMost(parent.height)
                 val lp = FrameLayout.LayoutParams(w, h, Gravity.TOP or Gravity.START)
                 lp.leftMargin = ((parent.width - w) / 2).coerceAtLeast(0)
                 lp.topMargin = ((parent.height - h) / 2).coerceAtLeast(0)
