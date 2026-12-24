@@ -148,11 +148,16 @@ class HandLandmarkAnalyzer(
 
                 val points = rawLandmarks.take(21).map { Pair(it.x(), it.y()) }
                 val depths = rawLandmarks.take(21).map { it.z() }
-                // MediaPipe can return estimated positions for joints outside the visible frame.
-                // Reject the whole hand rather than drawing/interacting with guessed off-frame points.
+                // Use per-joint visibility/presence when the model supplies them. Some
+                // HandLandmarker model exports omit these optional fields; in that case
+                // geometry checks below remain, but occlusion cannot be certified.
+                val jointQuality = rawLandmarks.take(21).map { landmark ->
+                    minOf(landmark.visibility().orElse(1f), landmark.presence().orElse(1f))
+                }
                 val inFrame = points.all { it.first.isFinite() && it.second.isFinite() &&
                     it.first in 0f..1f && it.second in 0f..1f } &&
-                    depths.all { it.isFinite() && kotlin.math.abs(it) < 1.0f }
+                    depths.all { it.isFinite() && kotlin.math.abs(it) < 1.0f } &&
+                    jointQuality.all { it.isFinite() && it >= .55f }
                 if (!inFrame) return@forEachIndexed
 
                 val palmWidth = distance(points[5], points[17])
@@ -191,7 +196,7 @@ class HandLandmarkAnalyzer(
                     handedness = handName,
                     handednessScore = handScore,
                     depths = depths,
-                    validLandmarks = List(21) { true }
+                    validLandmarks = jointQuality.map { it.isFinite() && it >= .55f }
                 )
             }
 
