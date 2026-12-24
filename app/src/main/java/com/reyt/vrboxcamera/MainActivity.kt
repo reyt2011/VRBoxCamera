@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var countdownSeek: SeekBar
     private lateinit var controlsPanel: LinearLayout
     private lateinit var controlsScroll: ScrollView
+    private lateinit var rotationControls: LinearLayout
     private lateinit var recordDot: View
     private lateinit var handTrackingButton: Button
     private lateinit var handOverlay: HandTrackingOverlay
@@ -232,7 +233,7 @@ class MainActivity : AppCompatActivity() {
 
         // Rotation controls are overlaid on the live preview so they remain visible
         // without scrolling the side settings panel.
-        val rotationControls = LinearLayout(this).apply {
+        rotationControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(dp(6), dp(6), dp(6), dp(6))
@@ -368,6 +369,14 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(controlsScroll, FrameLayout.LayoutParams(panelWidth, -1, Gravity.END))
         setContentView(root)
+    }
+
+
+    /** The rotation buttons belong to the settings menu and must never cover the live view alone. */
+    private fun setMenuVisible(visible: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.GONE
+        controlsScroll.visibility = visibility
+        rotationControls.visibility = visibility
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -787,7 +796,7 @@ class MainActivity : AppCompatActivity() {
                         camera2RecordingActive = true
                         recordingActive = true
                         recordDot.visibility = View.VISIBLE
-                        controlsScroll.visibility = View.GONE
+                        setMenuVisible(false)
                         stopButton.visibility = View.GONE
                         recordButton.isEnabled = true
                         recordButton.text = "● ИДЁТ ЗАПИСЬ"
@@ -834,7 +843,7 @@ class MainActivity : AppCompatActivity() {
         recordingActive = false
         if (::recordDot.isInitialized) recordDot.visibility = View.GONE
         stopButton.visibility = View.GONE
-        controlsScroll.visibility = View.VISIBLE
+        setMenuVisible(true)
         recordButton.isEnabled = true
         recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
     }
@@ -1302,7 +1311,7 @@ class MainActivity : AppCompatActivity() {
                 is VideoRecordEvent.Start -> {
                     recordingActive = true
                     recordDot.visibility = View.VISIBLE
-                    controlsScroll.visibility = View.GONE
+                    setMenuVisible(false)
                     stopButton.visibility = View.GONE
                     recordButton.isEnabled = true
                     recordButton.text = "● ИДЁТ ЗАПИСЬ"
@@ -1313,7 +1322,7 @@ class MainActivity : AppCompatActivity() {
                     recordingActive = false
                     recordDot.visibility = View.GONE
                     stopButton.visibility = View.GONE
-                    controlsScroll.visibility = View.VISIBLE
+                    setMenuVisible(true)
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
                     if (!event.hasError() && legacyFile != null) {
