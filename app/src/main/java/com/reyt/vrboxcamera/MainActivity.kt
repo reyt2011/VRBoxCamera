@@ -73,7 +73,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var torchButton: Button
     private var torchOn = false
     private val menuPinchArmedHands = mutableSetOf<Int>()
-    private var menuPinchStableFrames = 0
+    private val menuPinchFrames = mutableMapOf<Int, Int>()
     private var openPalmStableFrames = 0
     private var browserPinchStableFrames = 0
     private var browserFistStableFrames = 0
@@ -607,8 +607,10 @@ class MainActivity : AppCompatActivity() {
                     browserPinchLatched = true
                     val point = handOverlay.toEyePoint(pinching.landmarks[8])
                     val scale = browserStereoWindow.scaleX.coerceAtLeast(.01f)
-                    val localX = (point.first * browserLayer.width - browserStereoWindow.left - browserStereoWindow.translationX) / scale
-                    val localY = (point.second * browserLayer.height - browserStereoWindow.top - browserStereoWindow.translationY) / browserStereoWindow.scaleY.coerceAtLeast(.01f)
+                    val originX = browserStereoWindow.left + browserStereoWindow.translationX + browserStereoWindow.pivotX * (1f - browserStereoWindow.scaleX)
+                    val originY = browserStereoWindow.top + browserStereoWindow.translationY + browserStereoWindow.pivotY * (1f - browserStereoWindow.scaleY)
+                    val localX = (point.first * browserLayer.width - originX) / scale
+                    val localY = (point.second * browserLayer.height - originY) / browserStereoWindow.scaleY.coerceAtLeast(.01f)
                     val half = browserStereoWindow.width / 2f
                     if (localX in 0f..browserStereoWindow.width.toFloat() && localY in 0f..browserStereoWindow.height.toFloat()) {
                         val t = android.os.SystemClock.uptimeMillis()
@@ -663,10 +665,11 @@ class MainActivity : AppCompatActivity() {
             for ((handIndex, hand) in valid.withIndex()) {
                 val ratio = pinchRatio(hand); val point = handOverlay.toEyePoint(hand.landmarks[8])
                 if (shownCursor == null) { shownCursor = point; shownPinch = ratio < .22f }
-                if (ratio > .48f) { menuPinchArmedHands.add(handIndex); if (handIndex == 0) menuPinchStableFrames = 0 }
+                if (ratio > .48f) { menuPinchArmedHands.add(handIndex); menuPinchFrames[handIndex] = 0 }
                 if (ratio < .22f && handIndex in menuPinchArmedHands) {
-                    if (handIndex == 0) menuPinchStableFrames++
-                    if (menuPinchStableFrames >= 3) {
+                    val stableFrames = (menuPinchFrames[handIndex] ?: 0) + 1
+                    menuPinchFrames[handIndex] = stableFrames
+                    if (stableFrames >= 3) {
                         when (handOverlay.menuHit(point)) {
                             0 -> { handOverlay.menuVisible = false; if (recordingActive) stopRecording(); selected = true }
                             1 -> { toggleTorch(); selected = true }
@@ -681,7 +684,7 @@ class MainActivity : AppCompatActivity() {
             }
             handOverlay.cursor = shownCursor; handOverlay.pinching = shownPinch
         } else {
-            handOverlay.cursor = null; handOverlay.pinching = false; menuPinchArmedHands.clear(); menuPinchStableFrames = 0
+            handOverlay.cursor = null; handOverlay.pinching = false; menuPinchArmedHands.clear(); menuPinchFrames.clear()
         }
 
         val openPalm = valid.any { it.gesture == "Open_Palm" && it.gestureScore >= .76f }
