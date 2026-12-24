@@ -23,7 +23,6 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Environment
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import android.widget.EditText
 import java.util.UUID
 import android.view.Gravity
@@ -100,18 +99,11 @@ class MainActivity : AppCompatActivity() {
     private var lastTapAt = 0L
     private var recordingActive = false
     private var streamingActive = false
-    private var requestingProjectionPermission = false
     private var streamServerUrl = ""
     private var streamRoomCode = ""
-    private var screenStreamer: WebRtcScreenStreamer? = null
+    private var cameraStreamer: WebRtcCameraStreamer? = null
     private val qualities = listOf(Quality.FHD, Quality.HD, Quality.SD)
     private val qualityNames = listOf("1080p", "720p", "480p")
-
-    private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        requestingProjectionPermission = false
-        if (result.resultCode == RESULT_OK && result.data != null) beginScreenStream(result.data!!)
-        else status.text = "Трансляция отменена"
-    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -1158,9 +1150,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 streamServerUrl = url
                 getSharedPreferences("stream", MODE_PRIVATE).edit().putString("server_url", url).apply()
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                requestingProjectionPermission = true
-                projectionLauncher.launch(manager.createScreenCaptureIntent())
+                beginCameraStream()
             }
             .setNegativeButton("Отмена", null)
             .show()
