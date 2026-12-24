@@ -1176,15 +1176,16 @@ class MainActivity : AppCompatActivity() {
                 ?: throw IllegalStateException("Нет подходящего размера кадра")
             val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
             camera2HandReader = reader
+            val baseRotation = if (id == "0") 180 else 90
+            val lensOffset = if (isMarkedUltraWideCamera(id, null)) 180 else 0
+            val analysisRotation = (baseRotation + lensOffset) % 360
             reader.setOnImageAvailableListener({ source ->
                 val frame = try { source.acquireLatestImage() } catch (_: Exception) { null }
                 if (frame != null) {
                     val current = handAnalyzer
                     if (handTrackingEnabled && current === analyzer) {
                         // Match the exact transform used by the preview shader.
-                        val baseRotation = if (id == "0") 180 else 90
-                        val lensOffset = if (isMarkedUltraWideCamera(id, null)) 180 else 0
-                        current.analyzeCamera2(frame, (baseRotation + lensOffset) % 360)
+                        current.analyzeCamera2(frame, analysisRotation)
                     } else {
                         frame.close()
                     }
