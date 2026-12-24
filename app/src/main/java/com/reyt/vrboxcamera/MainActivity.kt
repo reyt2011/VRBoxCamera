@@ -28,6 +28,12 @@ import android.widget.FrameLayout
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.ScrollView
@@ -89,6 +95,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var handOverlay: HandTrackingOverlay
     private lateinit var noteOverlay: NoteOverlay
     private lateinit var handTrackingStatus: TextView
+    private lateinit var browserLayer: FrameLayout
+    private lateinit var browserAddress: EditText
+    private val browserPages = mutableListOf<WebView>()
+    private var browserVisible = false
+    private var browserPinchLatched = false
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var handAnalysis: ImageAnalysis? = null
@@ -162,6 +173,63 @@ class MainActivity : AppCompatActivity() {
         }
         stereoPreview = StereoPreviewView(this)
         previewArea.addView(stereoPreview, FrameLayout.LayoutParams(-1, -1))
+        browserLayer = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(0xEE080B12.toInt())
+            isClickable = true
+        }
+        val browserRoot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val browserToolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            background = rounded(0xDD172235.toInt(), 8)
+        }
+        browserAddress = EditText(this).apply {
+            setSingleLine(true)
+            hint = "https:// сайты"
+            textSize = 14f
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF9EACC2.toInt())
+            setPadding(dp(10), 0, dp(10), 0)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setBackgroundColor(0x663B4D66)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) { loadBrowserAddress(); true } else false
+            }
+        }
+        browserToolbar.addView(browserAddress, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val goButton = Button(this).apply { text = "ПЕРЕЙТИ"; textSize = 10f; setOnClickListener { loadBrowserAddress() } }
+        styleButton(goButton, 0xFF245A85.toInt(), 0xFFFFFFFF.toInt(), 8)
+        browserToolbar.addView(goButton, LinearLayout.LayoutParams(dp(82), dp(42)).apply { leftMargin = dp(5) })
+        val closeBrowserButton = Button(this).apply { text = "✕"; textSize = 15f; setOnClickListener { toggleBrowser(false) } }
+        styleButton(closeBrowserButton, 0xFF71333D.toInt(), 0xFFFFFFFF.toInt(), 8)
+        browserToolbar.addView(closeBrowserButton, LinearLayout.LayoutParams(dp(46), dp(42)).apply { leftMargin = dp(5) })
+        browserRoot.addView(browserToolbar, LinearLayout.LayoutParams(-1, dp(54)))
+        val browserEyes = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        repeat(2) {
+            val page = WebView(this).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.loadsImagesAutomatically = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        if (browserPages.firstOrNull() === view) browserAddress.setText(url)
+                    }
+                }
+                webChromeClient = WebChromeClient()
+                setBackgroundColor(0xFF101722.toInt())
+            }
+            browserPages.add(page)
+            browserEyes.addView(page, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+        browserRoot.addView(browserEyes, LinearLayout.LayoutParams(-1, 0, 1f))
+        browserLayer.addView(browserRoot, FrameLayout.LayoutParams(-1, -1))
+        previewArea.addView(browserLayer, FrameLayout.LayoutParams(-1, -1))
         handOverlay = HandTrackingOverlay(this).apply { isClickable = false }
         previewArea.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
         noteOverlay = NoteOverlay(this).apply { isClickable = false }
@@ -254,6 +322,13 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
         controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
+        val browserButton = Button(this).apply {
+            text = "🌐  ОТКРЫТЬ CHROMIUM"
+            textSize = 11f
+            setOnClickListener { toggleBrowser(!browserVisible) }
+        }
+        styleButton(browserButton, 0xFF28506B.toInt(), 0xFFD8F2FF.toInt(), 12)
+        controlsPanel.addView(browserButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
 
         // Rotation controls are overlaid on the live preview so they remain visible
         // without scrolling the side settings panel.
@@ -500,6 +575,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadBrowserAddress() {
+        var address = browserAddress.text.toString().trim()
+        if (address.isBlank()) return
+        if (!address.contains("://")) {
+            address = if (address.contains(".") && !address.contains(" ")) "https://" + address
+                else "https://www.google.com/search?q=" + android.net.Uri.encode(address)
+        }
+        browserAddress.setText(address)
+        browserPages.forEach { it.loadUrl(address) }
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(browserAddress.windowToken, 0)
+        browserAddress.clearFocus()
+    }
+
+    private fun toggleBrowser(show: Boolean) {
+        browserVisible = show
+        browserLayer.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            noteOverlay.visible = false
+            handOverlay.menuVisible = false
+            if (browserPages.all { it.url == null }) {
+                browserAddress.setText("https://www.google.com")
+                browserPages.forEach { it.loadUrl("https://www.google.com") }
+            }
+        } else {
+            browserPinchLatched = false
+            browserPages.forEach { it.onPause() }
+        }
+    }
     private fun updateTorchLabel(enabled: Boolean) {
         torchOn = enabled
         handOverlay.torchEnabled = enabled
@@ -1546,6 +1649,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        browserPages.forEach { it.stopLoading(); it.destroy() }
+        browserPages.clear()
         countdownTimer?.cancel()
         recording?.stop()
         closeDirectCamera2Preview()
