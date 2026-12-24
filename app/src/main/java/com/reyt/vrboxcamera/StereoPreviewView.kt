@@ -18,7 +18,7 @@ import javax.microedition.khronos.opengles.GL10
 
 /**
  * One CameraX preview surface rendered twice by OpenGL ES.
- * Each half of the display receives the same camera frame, clipped to a VR lens circle.
+ * The full display receives one undistorted camera frame.
  */
 class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView.Renderer {
     @Volatile private var pendingRequest: SurfaceRequest? = null
@@ -136,7 +136,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
         GLES20.glUniformMatrix4fv(matrixHandle, 1, false, textureMatrix, 0)
 
-        val targetAspect = (viewWidth / 2f) / viewHeight
+        val targetAspect = viewWidth.toFloat() / viewHeight.toFloat()
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
         val rotated = rotationDegrees % 180 != 0
         val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
@@ -163,10 +163,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glEnableVertexAttribArray(texCoordHandle)
         GLES20.glVertexAttribPointer(texCoordHandle, 2, GLES20.GL_FLOAT, false, 20, vertices)
 
-        // Left and right eye: the exact same camera texture is drawn into both viewports.
-        GLES20.glViewport(0, 0, viewWidth / 2, viewHeight)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glViewport(viewWidth / 2, 0, viewWidth - viewWidth / 2, viewHeight)
+        // One clean, full-frame camera image. No split VR lenses or eye masks.
+        GLES20.glViewport(0, 0, viewWidth, viewHeight)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(positionHandle)
         GLES20.glDisableVertexAttribArray(texCoordHandle)
@@ -258,26 +256,13 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
-                // Correct clip-space X for each half-screen aspect so both lens masks stay circular.
-                vec2 lensPosition = vPosition;
-                if (uAspect >= 1.0) {
-                    lensPosition.x *= uAspect;
-                } else {
-                    lensPosition.y /= max(uAspect, 0.001);
-                }
-                float radius = length(lensPosition);
-                if (radius > 0.96) {
-                    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-                } else {
-                    vec2 centered = vTexCoord - 0.5;
-                    float c = cos(uRotation);
-                    float s = sin(uRotation);
-                    vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
-                    // Correct the unintended horizontal mirror while preserving rotation.
-                    rotated.x = -rotated.x;
-                    vec2 uv = rotated + 0.5;
-                    gl_FragColor = texture2D(sTexture, uv);
-                }
+                vec2 centered = vTexCoord - 0.5;
+                float c = cos(uRotation);
+                float s = sin(uRotation);
+                vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
+                rotated.x = -rotated.x;
+                vec2 uv = rotated + 0.5;
+                gl_FragColor = texture2D(sTexture, uv);
             }
         """
     }
