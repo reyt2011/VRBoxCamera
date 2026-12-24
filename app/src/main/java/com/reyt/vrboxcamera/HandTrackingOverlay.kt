@@ -37,12 +37,12 @@ class HandTrackingOverlay(context: Context) : View(context) {
         return Pair(0.5f + (point.first - 0.5f) * fitX, 0.5f + (point.second - 0.5f) * fitY)
     }
     fun menuHit(point: Pair<Float, Float>): Int {
-        val x = point.first
-        if (x in 0.72f..0.95f && point.second in 0.08f..0.24f) return 2
-        if (point.second !in 0.62f..0.76f) return -1
-        return when (x) {
-            in 0.20f..0.46f -> 0
-            in 0.54f..0.80f -> 1
+        if (point.second !in 0.82f..0.96f) return -1
+        return when (point.first) {
+            in 0.10f..0.29f -> 0
+            in 0.31f..0.50f -> 1
+            in 0.52f..0.71f -> 2
+            in 0.73f..0.92f -> 3
             else -> -1
         }
     }
@@ -97,34 +97,23 @@ class HandTrackingOverlay(context: Context) : View(context) {
             val p = menuPaint
             val c = cursor
             val hit = c?.let { menuHit(it) } ?: -1
+            val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "✕")
             for (eye in 0..1) {
                 val offset = eye * eyeWidth
-                for (button in 0..1) {
-                    val left = offset + eyeWidth * (if (button == 0) 0.20f else 0.54f)
-                    val right = offset + eyeWidth * (if (button == 0) 0.46f else 0.80f)
-                    val top = height * 0.62f
-                    val bottom = height * 0.76f
+                for (button in 0..3) {
+                    val left = offset + eyeWidth * (0.10f + button * 0.21f)
+                    val right = offset + eyeWidth * (0.29f + button * 0.21f)
+                    val top = height * 0.82f
+                    val bottom = height * 0.96f
                     p.style = Paint.Style.FILL
                     p.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
                     canvas.drawRoundRect(left, top, right, bottom, height * 0.020f, height * 0.020f, p)
                     p.color = 0xFFFFFFFF.toInt()
                     p.textAlign = Paint.Align.CENTER
-                    p.textSize = minOf(eyeWidth * 0.034f, height * 0.040f)
+                    p.textSize = minOf(eyeWidth * 0.030f, height * 0.036f)
                     p.isFakeBoldText = true
-                    val label = if (button == 0) "СТОП" else if (torchEnabled) "ФОНАРЬ ВКЛ" else "ФОНАРЬ ВЫКЛ"
-                    canvas.drawText(label, (left + right) / 2f, (top + bottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
+                    canvas.drawText(labels[button], (left + right) / 2f, (top + bottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
                 }
-                val closeLeft = offset + eyeWidth * 0.72f
-                val closeRight = offset + eyeWidth * 0.95f
-                val closeTop = height * 0.08f
-                val closeBottom = height * 0.24f
-                p.style = Paint.Style.FILL
-                p.color = if (hit == 2) 0xFF247C67.toInt() else 0xE6223042.toInt()
-                canvas.drawRoundRect(closeLeft, closeTop, closeRight, closeBottom, height * 0.025f, height * 0.025f, p)
-                p.color = 0xFFFFFFFF.toInt()
-                p.textAlign = Paint.Align.CENTER
-                p.textSize = minOf(eyeWidth * 0.035f, height * 0.045f)
-                canvas.drawText("ЗАКРЫТЬ", (closeLeft + closeRight) / 2f, (closeTop + closeBottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
                 if (c != null) {
                     val x = offset + c.first * eyeWidth
                     val y = c.second * height
