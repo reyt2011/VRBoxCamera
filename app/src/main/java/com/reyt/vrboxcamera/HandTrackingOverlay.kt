@@ -7,6 +7,10 @@ import android.view.View
 
 /** Draws the detected 21-point hand skeleton over both duplicated VR eye images. */
 class HandTrackingOverlay(context: Context) : View(context) {
+    init {
+        // Draw the live hand skeleton and gesture cursor above the note/browser surfaces.
+        elevation = 12f * resources.displayMetrics.density
+    }
     @Volatile private var hands: List<List<Pair<Float, Float>>> = emptyList()
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF35F2A0.toInt()
