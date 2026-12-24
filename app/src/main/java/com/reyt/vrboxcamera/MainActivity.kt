@@ -559,7 +559,8 @@ class MainActivity : AppCompatActivity() {
                             .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
                     } catch (_: Exception) { camera2SensorOrientation = 0 }
                     usingDirectCamera2 = true
-                    stereoPreview.camera2Surface { surface ->
+                    val displayRotation = if (id == "0") 180 else 90
+                    stereoPreview.camera2Surface(displayRotation - 90) { surface ->
                         if (camera2PreviewDevice !== device) return@camera2Surface
                         camera2PreviewSurface = surface
                         configureCamera2PreviewSession(device, surface, id)
@@ -611,7 +612,11 @@ class MainActivity : AppCompatActivity() {
                 ?: throw IllegalStateException("Camera2 не сообщила форматы кадров")
             val sizes = map.getOutputSizes(ImageFormat.YUV_420_888)
                 ?: throw IllegalStateException("Широкая камера не отдаёт YUV-кадры")
-            val size = sizes.minByOrNull { kotlin.math.abs(it.width - 640) + kotlin.math.abs(it.height - 480) }
+            // Prefer a 16:9 analysis frame so normalized landmarks map onto the preview letterbox.
+            val size = sizes.minByOrNull {
+                kotlin.math.abs(it.width.toFloat() / it.height.toFloat() - (16f / 9f)) * 1000f +
+                    kotlin.math.abs(it.width - 640) + kotlin.math.abs(it.height - 360)
+            }
                 ?: throw IllegalStateException("Нет подходящего размера кадра")
             val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
             camera2HandReader = reader
@@ -620,7 +625,8 @@ class MainActivity : AppCompatActivity() {
                 if (frame != null) {
                     val current = handAnalyzer
                     if (handTrackingEnabled && current === analyzer) {
-                        current.analyzeCamera2(frame, camera2SensorOrientation)
+                        // Match the exact transform used by the preview shader.
+                        current.analyzeCamera2(frame, if (id == "0") 180 else 90)
                     } else {
                         frame.close()
                     }
