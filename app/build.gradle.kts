@@ -42,18 +42,19 @@ dependencies {
     implementation("androidx.camera:camera-video:$camerax")
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
 
-    // Download the official hand-landmarker model into app assets before compilation.
-    val handModel = layout.projectDirectory.file("src/main/assets/hand_landmarker.task")
-    val downloadHandModel by tasks.registering {
-        outputs.file(handModel)
-        doLast {
-            val target = handModel.asFile
-            if (!target.exists()) {
-                target.parentFile.mkdirs()
-                val url = java.net.URL("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task")
-                url.openStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
-            }
+}
+
+// Download the official hand-landmarker model into app assets before compilation.
+val handModel = layout.projectDirectory.file("src/main/assets/hand_landmarker.task")
+val downloadHandModel by tasks.registering {
+    outputs.file(handModel)
+    doLast {
+        val target = handModel.asFile
+        if (!target.exists()) {
+            target.parentFile.mkdirs()
+            val url = java.net.URL("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task")
+            url.openStream().use { input -> target.outputStream().use { output -> input.copyTo(output) } }
         }
     }
-    tasks.named("preBuild").configure { dependsOn(downloadHandModel) }
 }
+tasks.named("preBuild").configure { dependsOn(downloadHandModel) }
