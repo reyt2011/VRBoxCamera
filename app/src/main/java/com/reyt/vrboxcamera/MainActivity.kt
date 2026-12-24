@@ -100,6 +100,12 @@ class MainActivity : AppCompatActivity() {
     private val browserPages = mutableListOf<WebView>()
     private var browserVisible = false
     private var browserPinchLatched = false
+    private lateinit var browserKeyboard: LinearLayout
+    private var browserDragPoint: Pair<Float, Float>? = null
+    private var browserResizeStartDistance = 0f
+    private var browserResizeStartWidth = 0
+    private var browserResizeStartHeight = 0
+    private var browserResizeStartCenter: Pair<Float, Float>? = null
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var handAnalysis: ImageAnalysis? = null
@@ -195,6 +201,10 @@ class MainActivity : AppCompatActivity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
             setBackgroundColor(0x663B4D66)
+            showSoftInputOnFocus = false
+            setOnFocusChangeListener { _, focused ->
+                if (::browserKeyboard.isInitialized) browserKeyboard.visibility = if (focused) View.VISIBLE else View.GONE
+            }
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) { loadBrowserAddress(); true } else false
             }
@@ -228,8 +238,11 @@ class MainActivity : AppCompatActivity() {
             browserEyes.addView(page, LinearLayout.LayoutParams(0, -1, 1f))
         }
         browserRoot.addView(browserEyes, LinearLayout.LayoutParams(-1, 0, 1f))
+        browserKeyboard = buildBrowserKeyboard()
+        browserKeyboard.visibility = View.GONE
+        browserRoot.addView(browserKeyboard, LinearLayout.LayoutParams(-1, dp(148)))
         browserLayer.addView(browserRoot, FrameLayout.LayoutParams(-1, -1))
-        previewArea.addView(browserLayer, FrameLayout.LayoutParams(-1, -1))
+        previewArea.addView(browserLayer, FrameLayout.LayoutParams(dp(560), dp(360)))
         handOverlay = HandTrackingOverlay(this).apply { isClickable = false }
         previewArea.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
         noteOverlay = NoteOverlay(this).apply { isClickable = false }
