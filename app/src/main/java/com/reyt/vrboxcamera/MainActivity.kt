@@ -522,48 +522,56 @@ class MainActivity : AppCompatActivity() {
     // Hold one open palm for two seconds; use that same hand to point and pinch.
     private fun updatePalmMenuGesture(hands: List<List<Pair<Float, Float>>>) {
         if (browserVisible) {
-            fun pinchRatio(hand: List<Pair<Float, Float>>): Float {
-                fun d(a: Int, b: Int): Float {
-                    val dx = hand[a].first - hand[b].first
-                    val dy = hand[a].second - hand[b].second
-                    return kotlin.math.sqrt(dx * dx + dy * dy)
-                }
-                return d(4, 8) / d(0, 9).coerceAtLeast(.025f)
+            fun d(hand: List<Pair<Float, Float>>, a: Int, b: Int): Float {
+                val dx = hand[a].first - hand[b].first
+                val dy = hand[a].second - hand[b].second
+                return kotlin.math.sqrt(dx * dx + dy * dy)
             }
-            val hand = hands.firstOrNull { it.size >= 21 && pinchRatio(it) < .30f }
-            if (hand == null) browserPinchLatched = false
-            else if (!browserPinchLatched) {
-                browserPinchLatched = true
-                val point = handOverlay.toEyePoint(hand[8])
-                val screenY = point.second * browserLayer.height
-                if (screenY <= dp(54)) {
-                    when {
-                        point.first > .94f -> toggleBrowser(false)
-                        point.first > .80f -> loadBrowserAddress()
-                        else -> {
-                            browserAddress.requestFocus()
-                            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
-                                .showSoftInput(browserAddress, InputMethodManager.SHOW_IMPLICIT)
-                        }
-                    }
+            fun fist(hand: List<Pair<Float, Float>>): Boolean {
+                if (hand.size < 21) return false
+                val wrist = hand[0]
+                return listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18).count { (tip, pip) -> d(hand, tip, 0) < d(hand, pip, 0) * .92f } >= 3
+            }
+            val fists = hands.filter { it.size >= 21 && fist(it) }
+            val parent = browserLayer.parent as? View
+            val lp = browserLayer.layoutParams as? FrameLayout.LayoutParams
+            if (parent != null && lp != null && fists.size >= 2) {
+                val p1 = handOverlay.toEyePoint(fists[0][8])
+                val p2 = handOverlay.toEyePoint(fists[1][8])
+                val dx = p1.first - p2.first; val dy = p1.second - p2.second
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(.04f)
+                if (browserResizeStartDistance <= 0f) { browserResizeStartDistance = dist; browserResizeStartWidth = browserLayer.width; browserResizeStartHeight = browserLayer.height; browserResizeStartCenter = Pair((p1.first+p2.first)/2f,(p1.second+p2.second)/2f) }
+                else {
+                    val ratio = dist / browserResizeStartDistance
+                    val w = (browserResizeStartWidth * ratio).toInt().coerceIn((parent.width*.42f).toInt(),(parent.width*.94f).toInt())
+                    val h = (browserResizeStartHeight * ratio).toInt().coerceIn((parent.height*.42f).toInt(),(parent.height*.94f).toInt())
+                    val center = Pair((p1.first+p2.first)/2f,(p1.second+p2.second)/2f); val start = browserResizeStartCenter ?: center
+                    lp.width=w; lp.height=h
+                    lp.leftMargin=(lp.leftMargin+(center.first-start.first)*parent.width-(w-browserResizeStartWidth)/2).toInt().coerceIn(0,(parent.width-w).coerceAtLeast(0))
+                    lp.topMargin=(lp.topMargin+(center.second-start.second)*parent.height-(h-browserResizeStartHeight)/2).toInt().coerceIn(0,(parent.height-h).coerceAtLeast(0))
+                    browserLayer.layoutParams=lp
                 }
-                val y = screenY - dp(54)
-                if (y > 0f) browserPages.forEach { page ->
-                    if (page.width > 0 && page.height > 0) {
-                        val x = (point.first * page.width).coerceIn(1f, page.width - 1f)
-                        val py = y.coerceIn(1f, page.height - 1f)
-                        val down = android.os.SystemClock.uptimeMillis()
-                        val e1 = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, py, 0)
-                        val e2 = MotionEvent.obtain(down, down + 70, MotionEvent.ACTION_UP, x, py, 0)
-                        page.dispatchTouchEvent(e1); page.dispatchTouchEvent(e2)
-                        e1.recycle(); e2.recycle()
-                    }
+                browserDragPoint=null; browserPinchLatched=false; handOverlay.cursor=Pair((p1.first+p2.first)/2f,(p1.second+p2.second)/2f); handOverlay.pinching=false; return
+            } else { browserResizeStartDistance=0f; browserResizeStartCenter=null }
+            if (parent != null && lp != null && fists.size == 1) {
+                val point=handOverlay.toEyePoint(fists[0][8]); val old=browserDragPoint
+                if(old!=null) { lp.leftMargin=(lp.leftMargin+(point.first-old.first)*parent.width).toInt().coerceIn(0,(parent.width-browserLayer.width).coerceAtLeast(0)); lp.topMargin=(lp.topMargin+(point.second-old.second)*parent.height).toInt().coerceIn(0,(parent.height-browserLayer.height).coerceAtLeast(0)); browserLayer.layoutParams=lp }
+                browserDragPoint=point; browserPinchLatched=false; handOverlay.cursor=point; handOverlay.pinching=false; return
+            } else browserDragPoint=null
+            val hand=hands.firstOrNull { it.size>=21 && d(it,4,8)/d(it,0,9).coerceAtLeast(.025f)<.30f }
+            if(hand==null) browserPinchLatched=false
+            else if(!browserPinchLatched) {
+                browserPinchLatched=true
+                val point=handOverlay.toEyePoint(hand[8]); val x=point.first*browserLayer.width; val y=point.second*browserLayer.height
+                if(x in 0f..browserLayer.width.toFloat() && y in 0f..browserLayer.height.toFloat()) {
+                    val now=android.os.SystemClock.uptimeMillis()
+                    val down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0)
+                    val up=MotionEvent.obtain(now,now+70,MotionEvent.ACTION_UP,x,y,0)
+                    browserLayer.dispatchTouchEvent(down); browserLayer.dispatchTouchEvent(up); down.recycle(); up.recycle()
                 }
             }
-            handOverlay.cursor = hand?.let { handOverlay.toEyePoint(it[8]) }
-            handOverlay.pinching = hand != null
-            return
-        } else browserPinchLatched = false
+            handOverlay.cursor=hand?.let { handOverlay.toEyePoint(it[8]) }; handOverlay.pinching=hand!=null; return
+        } else { browserPinchLatched=false; browserDragPoint=null; browserResizeStartDistance=0f }
         fun distance(points: List<Pair<Float, Float>>, a: Int, b: Int): Float {
             val dx = points[a].first - points[b].first
             val dy = points[a].second - points[b].second
