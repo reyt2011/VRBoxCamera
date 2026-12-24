@@ -94,6 +94,9 @@ class MainActivity : AppCompatActivity() {
     private var camera2PreviewDevice: CameraDevice? = null
     private var camera2PreviewSession: CameraCaptureSession? = null
     private var camera2PreviewSurface: android.view.Surface? = null
+    private var camera2HandReader: ImageReader? = null
+    private var camera2SensorOrientation: Int = 0
+
     private var camera2MediaRecorder: MediaRecorder? = null
     private var camera2OutputUri: Uri? = null
     private var camera2OutputDescriptor: ParcelFileDescriptor? = null
@@ -438,25 +441,42 @@ class MainActivity : AppCompatActivity() {
     private fun toggleHandTracking() {
         handTrackingEnabled = !handTrackingEnabled
         if (handTrackingEnabled) {
-            val analysis = handAnalysis
-            if (analysis == null || usingDirectCamera2) {
-                handTrackingEnabled = false
-                Toast.makeText(this, "Для проверки рук выбери обычную камеру CameraX, не скрытый ID.", Toast.LENGTH_LONG).show()
-                return
+            if (usingDirectCamera2) {
+                val device = camera2PreviewDevice
+                val id = selectedCameraId
+                if (device == null || id == null) {
+                    handTrackingEnabled = false
+                    Toast.makeText(this, "Camera2 ещё запускается", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                attachCamera2HandAnalyzer(device, id)
+            } else {
+                val analysis = handAnalysis
+                if (analysis == null) {
+                    handTrackingEnabled = false
+                    Toast.makeText(this, "Поток анализа камеры ещё не готов", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                attachHandAnalyzer(analysis)
             }
-            attachHandAnalyzer(analysis)
             handTrackingButton.text = "✕  ВЫКЛЮЧИТЬ ПРОВЕРКУ"
             handTrackingStatus.visibility = View.VISIBLE
             handTrackingStatus.text = "ИЩУ РУКУ…"
             handTrackingStatus.background = rounded(0xCC8A641D.toInt(), 10)
-            status.text = "ПРОВЕРКА РАСПОЗНАВАНИЯ РУК ВКЛЮЧЕНА"
+            status.text = "ПРОВЕРКА РУК ВКЛЮЧЕНА • CAMERA2"
         } else {
             handAnalysis?.clearAnalyzer()
             handAnalyzer?.close()
             handAnalyzer = null
+            camera2HandReader?.setOnImageAvailableListener(null, null)
+            try { camera2HandReader?.close() } catch (_: Exception) {}
+            camera2HandReader = null
             handOverlay.updateHands(emptyList())
             handTrackingStatus.visibility = View.GONE
             handTrackingButton.text = "✋  ПРОВЕРКА РУК"
+            if (usingDirectCamera2 && camera2PreviewDevice != null && camera2PreviewSurface != null) {
+                configureCamera2PreviewSession(camera2PreviewDevice!!, camera2PreviewSurface!!, selectedCameraId ?: "camera")
+            }
             status.text = "ПРОВЕРКА РУК ВЫКЛЮЧЕНА"
         }
     }
@@ -507,6 +527,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun closeDirectCamera2Preview() {
         val wasDirect = usingDirectCamera2
+        try { camera2HandReader?.setOnImageAvailableListener(null, null) } catch (_: Exception) {}
+        try { camera2HandReader?.close() } catch (_: Exception) {}
+        camera2HandReader = null
         try { camera2PreviewSession?.close() } catch (_: Exception) {}
         try { camera2PreviewDevice?.close() } catch (_: Exception) {}
         camera2PreviewSession = null
@@ -528,6 +551,10 @@ class MainActivity : AppCompatActivity() {
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(device: CameraDevice) {
                     camera2PreviewDevice = device
+                    try {
+                        camera2SensorOrientation = manager.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+                    } catch (_: Exception) { camera2SensorOrientation = 0 }
                     usingDirectCamera2 = true
                     stereoPreview.camera2Surface { surface ->
                         if (camera2PreviewDevice !== device) return@camera2Surface
@@ -551,15 +578,81 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun attachCamera2HandAnalyzer(device: CameraDevice, id: String) {
+        try {
+            handAnalyzer?.close()
+            val analyzer = HandLandmarkAnalyzer(
+                this,
+                onHands = { hands ->
+                    runOnUiThread {
+                        if (!handTrackingEnabled) return@runOnUiThread
+                        handOverlay.updateHands(hands)
+                        val found = hands.isNotEmpty()
+                        handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
+                        handTrackingStatus.background = rounded(if (found) 0xCC176B4B.toInt() else 0xCC7A2630.toInt(), 10)
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        if (handTrackingEnabled) {
+                            handTrackingStatus.text = "ОШИБКА: ${message.take(48)}"
+                            handTrackingStatus.background = rounded(0xCC7A2630.toInt(), 10)
+                        }
+                    }
+                }
+            )
+            handAnalyzer = analyzer
+            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val map = manager.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?: throw IllegalStateException("Camera2 не сообщила форматы кадров")
+            val sizes = map.getOutputSizes(ImageFormat.YUV_420_888)
+                ?: throw IllegalStateException("Широкая камера не отдаёт YUV-кадры")
+            val size = sizes.minByOrNull { kotlin.math.abs(it.width - 640) + kotlin.math.abs(it.height - 480) }
+                ?: throw IllegalStateException("Нет подходящего размера кадра")
+            val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
+            camera2HandReader = reader
+            reader.setOnImageAvailableListener({ source ->
+                val frame = try { source.acquireLatestImage() } catch (_: Exception) { null }
+                if (frame != null) {
+                    val current = handAnalyzer
+                    if (handTrackingEnabled && current === analyzer) {
+                        current.analyzeCamera2(frame, camera2SensorOrientation)
+                    } else {
+                        frame.close()
+                    }
+                }
+            }, handExecutor)
+            val previewSurface = camera2PreviewSurface
+                ?: throw IllegalStateException("Поверхность предпросмотра ещё не готова")
+            try { camera2PreviewSession?.close() } catch (_: Exception) {}
+            configureCamera2PreviewSession(device, previewSurface, id)
+            status.text = "ТРЕКЕР ПОДКЛЮЧЁН К CAMERA2 • $id"
+        } catch (e: Exception) {
+            handAnalyzer?.close()
+            handAnalyzer = null
+            camera2HandReader?.close()
+            camera2HandReader = null
+            handTrackingEnabled = false
+            handTrackingButton.text = "✋  ПРОВЕРКА РУК"
+            handTrackingStatus.visibility = View.GONE
+            status.text = "Camera2-трекер: ${e.localizedMessage ?: "ошибка"}"
+            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun configureCamera2PreviewSession(device: CameraDevice, surface: android.view.Surface, id: String) {
         try {
-            device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+            val outputs = mutableListOf(surface)
+            camera2HandReader?.surface?.let { outputs.add(it) }
+            device.createCaptureSession(outputs, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     if (camera2PreviewDevice !== device) { session.close(); return }
                     camera2PreviewSession = session
                     try {
                         val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(surface)
+                            camera2HandReader?.surface?.let { addTarget(it) }
                             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                         }.build()
                         session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
@@ -623,7 +716,9 @@ class MainActivity : AppCompatActivity() {
             camera2MediaRecorder = recorder
 
             val recordSurface = recorder.surface
-            device.createCaptureSession(listOf(previewSurface, recordSurface), object : CameraCaptureSession.StateCallback() {
+            val recordOutputs = mutableListOf(previewSurface, recordSurface)
+            camera2HandReader?.surface?.let { recordOutputs.add(it) }
+            device.createCaptureSession(recordOutputs, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     if (camera2PreviewDevice !== device) { session.close(); return }
                     camera2PreviewSession = session
@@ -631,6 +726,7 @@ class MainActivity : AppCompatActivity() {
                         val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                             addTarget(previewSurface)
                             addTarget(recordSurface)
+                            camera2HandReader?.surface?.let { addTarget(it) }
                             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                         }.build()
