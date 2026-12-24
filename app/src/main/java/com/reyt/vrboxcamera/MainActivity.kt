@@ -172,6 +172,10 @@ class MainActivity : AppCompatActivity() {
             TrackerDelegateMode.valueOf(getSharedPreferences("vrbox_settings", MODE_PRIVATE)
                 .getString("tracker_delegate", "AUTO") ?: "AUTO")
         } catch (_: Exception) { TrackerDelegateMode.AUTO }
+        // Keep the manually selected lens (especially the marked ultra-wide) across launches.
+        val cameraPrefs = getSharedPreferences("vrbox_camera_settings", MODE_PRIVATE)
+        selectedCameraId = cameraPrefs.getString("selected_camera_id", null)
+        selectedPhysicalCameraId = cameraPrefs.getString("selected_physical_camera_id", null)
         buildUi()
         if (hasPermissions()) startCamera() else permissionLauncher.launch(
             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -861,6 +865,8 @@ class MainActivity : AppCompatActivity() {
                 cameraProvider = provider
                 provider.unbindAll()
                 val chosenId = selectedCameraId
+                val markedUltraWide = isMarkedUltraWideCamera(chosenId, selectedPhysicalCameraId)
+                stereoPreview.setSourceRotationOffsetDegrees(if (markedUltraWide) 180 else 0)
                 val availableIds = provider.availableCameraInfos.mapNotNull {
                     try { Camera2CameraInfo.from(it).cameraId } catch (_: Exception) { null }
                 }.toSet()
@@ -1049,7 +1055,8 @@ class MainActivity : AppCompatActivity() {
                 delegateMode = trackerDelegateMode
             )
             handAnalyzer = analyzer
-            analyzer.setRotationAdjustmentDegrees(trackerRotationAdjustmentDegrees)
+            val lensOffset = if (isMarkedUltraWideCamera(selectedCameraId, selectedPhysicalCameraId)) 180 else 0
+            analyzer.setRotationAdjustmentDegrees((trackerRotationAdjustmentDegrees + lensOffset) % 360)
             analysis.setAnalyzer(handExecutor, analyzer)
         } catch (e: Exception) {
             handTrackingEnabled = false
@@ -1091,6 +1098,8 @@ class MainActivity : AppCompatActivity() {
         boundCamera = null
         videoCapture = null
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        val lensOffset = if (isMarkedUltraWideCamera(id, null)) 180 else 0
+        stereoPreview.setSourceRotationOffsetDegrees(lensOffset)
         status.text = "ЗАПУСК СКРЫТОЙ КАМЕРЫ $id…"
         try {
             val manager = getSystemService(CAMERA_SERVICE) as CameraManager
@@ -1173,7 +1182,9 @@ class MainActivity : AppCompatActivity() {
                     val current = handAnalyzer
                     if (handTrackingEnabled && current === analyzer) {
                         // Match the exact transform used by the preview shader.
-                        current.analyzeCamera2(frame, if (id == "0") 180 else 90)
+                        val baseRotation = if (id == "0") 180 else 90
+                        val lensOffset = if (isMarkedUltraWideCamera(id, null)) 180 else 0
+                        current.analyzeCamera2(frame, (baseRotation + lensOffset) % 360)
                     } else {
                         frame.close()
                     }
@@ -1442,12 +1453,20 @@ class MainActivity : AppCompatActivity() {
                         selectedCameraId = null
                         selectedPhysicalCameraId = null
                         frontCamera = false
+                        getSharedPreferences("vrbox_camera_settings", MODE_PRIVATE).edit()
+                            .remove("selected_camera_id")
+                            .remove("selected_physical_camera_id")
+                            .apply()
                         zoomButton.text = "ОБЪЕКТИВЫ"
                     } else {
                         val choice = options[which - 1]
                         selectedCameraId = choice.logicalId
                         selectedPhysicalCameraId = choice.physicalId
                         frontCamera = false
+                        getSharedPreferences("vrbox_camera_settings", MODE_PRIVATE).edit()
+                            .putString("selected_camera_id", choice.logicalId)
+                            .putString("selected_physical_camera_id", choice.physicalId)
+                            .apply()
                         zoomButton.text = if (choice.physicalId == null) "КАМЕРА ${choice.logicalId}"
                             else "ОБЪЕКТИВ ${choice.physicalId}"
                     }
@@ -1460,6 +1479,21 @@ class MainActivity : AppCompatActivity() {
             status.text = "Найдено вариантов объективов: ${options.size}"
         } catch (e: Exception) {
             status.text = "Ошибка списка камер: ${e.localizedMessage}"
+        }
+    }
+
+    // The camera picker uses this same <1.8 mm rule for its "КАНДИДАТ: УЛЬТРАШИРИК" mark.
+    // Apply the 180-degree correction only to that marked lens, never to the main/front camera.
+    private fun isMarkedUltraWideCamera(logicalId: String?, physicalId: String?): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || logicalId == null) return false
+        return try {
+            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val characteristics = manager.getCameraCharacteristics(physicalId ?: logicalId)
+            val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.minOrNull() ?: return false
+            focal < 1.8f
+        } catch (_: Exception) {
+            false
         }
     }
 
