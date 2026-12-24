@@ -20,13 +20,14 @@ class HandLandmarkAnalyzer(
     private val onError: (String) -> Unit
 ) : ImageAnalysis.Analyzer, AutoCloseable {
     private val busy = AtomicBoolean(false)
+    @Volatile private var lastTimestampMs = 0L
     private val landmarker: HandLandmarker
 
     init {
         val base = BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build()
         val options = HandLandmarkerOptions.builder()
             .setBaseOptions(base)
-            .setRunningMode(RunningMode.IMAGE)
+            .setRunningMode(RunningMode.VIDEO)
             .setNumHands(2)
             .setMinHandDetectionConfidence(0.45f)
             .setMinHandPresenceConfidence(0.45f)
@@ -43,7 +44,9 @@ class HandLandmarkAnalyzer(
         try {
             val bitmap = image.toHandBitmap()
             val mpImage = BitmapImageBuilder(bitmap).build()
-            val result = landmarker.detect(mpImage)
+            val timestampMs = (image.imageInfo.timestamp / 1_000_000L).coerceAtLeast(lastTimestampMs + 1L)
+            lastTimestampMs = timestampMs
+            val result = landmarker.detectForVideo(mpImage, timestampMs)
             val hands = result.landmarks().map { landmarks ->
                 landmarks.map { point -> Pair(point.x(), point.y()) }
             }
@@ -62,8 +65,11 @@ class HandLandmarkAnalyzer(
     }
 
     private fun ImageProxy.toHandBitmap(): Bitmap {
-        val w = width
-        val h = height
+        // Downsample before inference: hand tracking does not need the full preview resolution.
+        val w = (width / 2).coerceAtLeast(1)
+        val h = (height / 2).coerceAtLeast(1)
+        val sourceW = width
+        val sourceH = height
         val yPlane = planes[0]
         val uPlane = planes[1]
         val vPlane = planes[2]
@@ -75,12 +81,14 @@ class HandLandmarkAnalyzer(
         val vBase = vBuf.position()
         val out = IntArray(w * h)
         for (row in 0 until h) {
-            val yRow = yBase + row * yPlane.rowStride
-            val uvRow = uBase + (row shr 1) * uPlane.rowStride
-            val vvRow = vBase + (row shr 1) * vPlane.rowStride
+            val sourceY = (row * sourceH / h).coerceAtMost(sourceH - 1)
+            val yRow = yBase + sourceY * yPlane.rowStride
+            val uvRow = uBase + (sourceY shr 1) * uPlane.rowStride
+            val vvRow = vBase + (sourceY shr 1) * vPlane.rowStride
             for (col in 0 until w) {
-                val yy = (yBuf.get(yRow + col).toInt() and 0xff) - 16
-                val uvIndex = (col shr 1) * uPlane.pixelStride
+                val sourceX = (col * sourceW / w).coerceAtMost(sourceW - 1)
+                val yy = (yBuf.get(yRow + sourceX).toInt() and 0xff) - 16
+                val uvIndex = (sourceX shr 1) * uPlane.pixelStride
                 val u = (uBuf.get(uvRow + uvIndex).toInt() and 0xff) - 128
                 val v = (vBuf.get(vvRow + uvIndex).toInt() and 0xff) - 128
                 val y = (if (yy < 0) 0 else yy) * 1192
