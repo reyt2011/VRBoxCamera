@@ -39,10 +39,10 @@ class HandTrackingOverlay(context: Context) : View(context) {
     fun menuHit(point: Pair<Float, Float>): Int {
         val x = point.first
         if (x in 0.72f..0.95f && point.second in 0.08f..0.24f) return 2
-        if (point.second !in 0.72f..0.90f) return -1
+        if (point.second !in 0.62f..0.76f) return -1
         return when (x) {
-            in 0.10f..0.48f -> 0
-            in 0.52f..0.90f -> 1
+            in 0.20f..0.46f -> 0
+            in 0.54f..0.80f -> 1
             else -> -1
         }
     }
@@ -100,16 +100,16 @@ class HandTrackingOverlay(context: Context) : View(context) {
             for (eye in 0..1) {
                 val offset = eye * eyeWidth
                 for (button in 0..1) {
-                    val left = offset + eyeWidth * (if (button == 0) 0.10f else 0.52f)
-                    val right = offset + eyeWidth * (if (button == 0) 0.48f else 0.90f)
-                    val top = height * 0.72f
-                    val bottom = height * 0.90f
+                    val left = offset + eyeWidth * (if (button == 0) 0.20f else 0.54f)
+                    val right = offset + eyeWidth * (if (button == 0) 0.46f else 0.80f)
+                    val top = height * 0.62f
+                    val bottom = height * 0.76f
                     p.style = Paint.Style.FILL
                     p.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
-                    canvas.drawRoundRect(left, top, right, bottom, height * 0.025f, height * 0.025f, p)
+                    canvas.drawRoundRect(left, top, right, bottom, height * 0.020f, height * 0.020f, p)
                     p.color = 0xFFFFFFFF.toInt()
                     p.textAlign = Paint.Align.CENTER
-                    p.textSize = minOf(eyeWidth * 0.046f, height * 0.055f)
+                    p.textSize = minOf(eyeWidth * 0.034f, height * 0.040f)
                     p.isFakeBoldText = true
                     val label = if (button == 0) "СТОП" else if (torchEnabled) "ФОНАРЬ ВКЛ" else "ФОНАРЬ ВЫКЛ"
                     canvas.drawText(label, (left + right) / 2f, (top + bottom) / 2f - (p.ascent() + p.descent()) / 2f, p)
