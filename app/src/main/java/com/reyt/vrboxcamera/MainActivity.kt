@@ -1156,14 +1156,14 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun beginScreenStream(projectionData: Intent) {
+    private fun beginCameraStream() {
         StreamDiagnostics.reset(applicationContext)
-        StreamDiagnostics.log(applicationContext, "Projection permission granted")
+        StreamDiagnostics.log(applicationContext, "Starting camera capture stream")
         streamRoomCode = UUID.randomUUID().toString().replace("-", "").take(12).uppercase(Locale.US)
         try {
             val ready = object : android.os.ResultReceiver(Handler(Looper.getMainLooper())) {
                 override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                    if (resultCode == 1 && !isFinishing && !isDestroyed) startStreamAfterService(projectionData)
+                    if (resultCode == 1 && !isFinishing && !isDestroyed) startStreamAfterService()
                 }
             }
             streamButton.isEnabled = false
@@ -1171,15 +1171,19 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.startForegroundService(this, Intent(this, StreamForegroundService::class.java).putExtra("ready", ready))
         } catch (e: Exception) {
             StreamDiagnostics.error(applicationContext, e)
-            stopScreenStream("Ошибка запуска службы: " + e.message)
+            stopCameraStream("Ошибка запуска службы: " + e.message)
         }
     }
 
-    private fun startStreamAfterService(projectionData: Intent) {
+    private fun startStreamAfterService() {
         try {
-            StreamDiagnostics.log(applicationContext, "Starting WebRTC")
-            screenStreamer = WebRtcScreenStreamer(
-                this, projectionData, streamServerUrl, streamRoomCode,
+            StreamDiagnostics.log(applicationContext, "Releasing CameraX and starting camera-only WebRTC capture")
+            cameraProvider?.unbindAll()
+            boundCamera = null
+            videoCapture = null
+            closeDirectCamera2Preview()
+            cameraStreamer = WebRtcCameraStreamer(
+                this, streamServerUrl, streamRoomCode, selectedCameraId, frontCamera,
                 onStatus = { message -> StreamDiagnostics.log(applicationContext, message); runOnUiThread { status.text = message } },
                 onConnected = {
                     runOnUiThread {
@@ -1203,7 +1207,7 @@ class MainActivity : AppCompatActivity() {
             )
             streamButton.isEnabled = false
             streamButton.text = "ПОДКЛЮЧАЮ…"
-            screenStreamer?.start()
+            cameraStreamer?.start()
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VRBoxCamera room", streamRoomCode))
             status.text = "КОД $streamRoomCode • открой на ПК http://localhost:8765"
