@@ -14,6 +14,7 @@ class NoteOverlay(context: Context) : View(context) {
     private val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9EACC2.toInt() }
     private val keys = listOf("1 2 3 4 5 6 7 8 9 0", "Й Ц У К Е Н Г Ш Щ З Х", "Ф Ы В А П Р О Л Д Ж Э", "Я Ч С М И Т Ь Б Ю", "⌫   ПРОБЕЛ   ↵")
     private var noteText = prefs.getString("text", "") ?: ""
+    private var keyboardVisible = true
     var visible = false
         set(v) { field = v; invalidate() }
 
@@ -132,6 +133,18 @@ class NoteOverlay(context: Context) : View(context) {
             return
         }
         if (pinchLatched || now - lastKeyAt < 280L) return
+        val toggleLeft = x + noteWidth() * .78f
+        val toggleRight = x + noteWidth() * .96f
+        val toggleTop = y + .012f * scale
+        val toggleBottom = y + .085f * scale
+        if (point.first in toggleLeft..toggleRight && point.second in toggleTop..toggleBottom) {
+            keyboardVisible = !keyboardVisible
+            lastKeyAt = now
+            pinchLatched = true
+            invalidate()
+            return
+        }
+        if (!keyboardVisible) return
         val key = keyAt(point.first, point.second)
         if (key != null) {
             when (key) {
@@ -169,9 +182,9 @@ class NoteOverlay(context: Context) : View(context) {
             val t = y * height
             val panelW = eyeW * nw
             val panelH = height * nh
-            bg.color = 0xF0182232.toInt()
+            bg.color = 0xA0182232.toInt()
             canvas.drawRoundRect(l, t, l + panelW, t + panelH, 22f, 22f, bg)
-            bg.color = 0xFF26364C.toInt()
+            bg.color = 0xB326364C.toInt()
             canvas.drawRoundRect(l, t, l + panelW, t + height * .09f * scale, 18f, 18f, bg)
 
             // Separate floating close button, outside the note panel.
@@ -186,6 +199,16 @@ class NoteOverlay(context: Context) : View(context) {
             text.color = 0xFFF4F7FF.toInt()
             text.textSize = height * .035f * scale
             canvas.drawText("📝 ЗАМЕТКА", l + 18f * scale, t + height * .06f * scale, text)
+            bg.color = 0xB33B5876.toInt()
+            val kbLeft = l + panelW * .78f
+            val kbTop = t + height * .012f * scale
+            val kbRight = l + panelW * .96f
+            val kbBottom = t + height * .085f * scale
+            canvas.drawRoundRect(kbLeft, kbTop, kbRight, kbBottom, 10f, 10f, bg)
+            text.textSize = height * .026f * scale
+            val kbLabel = if (keyboardVisible) "⌨ ВЫКЛ" else "⌨ ВКЛ"
+            canvas.drawText(kbLabel, (kbLeft + kbRight) / 2f - text.measureText(kbLabel) / 2f,
+                kbTop + (kbBottom - kbTop) * .68f, text)
             text.textSize = height * .027f * scale
             noteText.split("\n").take(7).forEachIndexed { i, line ->
                 canvas.drawText(line.take(42), l + 18f * scale, t + height * (.15f + i * .045f) * scale, text)
@@ -193,20 +216,20 @@ class NoteOverlay(context: Context) : View(context) {
 
             val keyTop = t + height * .40f * scale
             val keyW = eyeW * .64f * scale
-            keys.forEachIndexed { ri, row ->
+            if (keyboardVisible) keys.forEachIndexed { ri, row ->
                 val rowKeys = row.split(" ").filter { it.isNotBlank() }
                 val kw = keyW / rowKeys.size
                 rowKeys.forEachIndexed { ci, key ->
                     val kl = l + eyeW * .035f * scale + ci * kw
                     val kt = keyTop + ri * height * .054f * scale
-                    bg.color = 0xFF35465E.toInt()
+                    bg.color = 0xB335465E.toInt()
                     canvas.drawRoundRect(kl, kt, kl + kw - 4f * scale, kt + height * .045f * scale, 7f, 7f, bg)
                     muted.textSize = height * .018f * scale
                     canvas.drawText(key, kl + kw / 2f - muted.measureText(key) / 2f, kt + height * .030f * scale, muted)
                 }
             }
             muted.textSize = height * .018f * scale
-            canvas.drawText("КУЛАК — ПЕРЕМЕЩЕНИЕ • 2 КУЛАКА — РАЗМЕР", l + 18f * scale, t + panelH - 12f * scale, muted)
+            canvas.drawText(if (keyboardVisible) "КУЛАК — ПЕРЕМЕЩЕНИЕ • 2 КУЛАКА — РАЗМЕР" else "КЛАВИАТУРА СКРЫТА • НАЖМИ ⌨ ДЛЯ ВВОДА", l + 18f * scale, t + panelH - 12f * scale, muted)
         }
     }
 }
