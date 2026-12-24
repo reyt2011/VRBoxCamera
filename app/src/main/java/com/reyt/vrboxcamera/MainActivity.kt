@@ -612,6 +612,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun buildBrowserKeyboard(): LinearLayout {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(3), dp(2), dp(3), dp(2)); background = rounded(0xEE1A2638.toInt(), 8) }
+        val rows = listOf(
+            listOf("1","2","3","4","5","6","7","8","9","0"),
+            listOf("Й","Ц","У","К","Е","Н","Г","Ш","Щ","З","Х"),
+            listOf("Ф","Ы","В","А","П","Р","О","Л","Д","Ж","Э"),
+            listOf("Я","Ч","С","М","И","Т","Ь","Б","Ю","⌫"),
+            listOf("EN","ПРОБЕЛ",".","ГОТОВО")
+        )
+        rows.forEach { keys ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            keys.forEach { key ->
+                val button = Button(this).apply { text = key; textSize = if (key.length > 3) 8f else 10f; isAllCaps = false; setPadding(dp(1), 0, dp(1), 0); setOnClickListener {
+                    when (key) {
+                        "⌫" -> { val p = browserAddress.selectionStart.coerceAtLeast(0); if (p > 0) browserAddress.text?.delete(p - 1, p) }
+                        "ПРОБЕЛ" -> insertBrowserText(" ")
+                        "ГОТОВО" -> { panel.visibility = View.GONE; browserAddress.clearFocus(); loadBrowserAddress() }
+                        "EN" -> Toast.makeText(this@MainActivity, "Для английской раскладки добавлю переключатель отдельно", Toast.LENGTH_SHORT).show()
+                        else -> insertBrowserText(key)
+                    }
+                } }
+                styleButton(button, 0xFF34465E.toInt(), 0xFFF0F5FF.toInt(), 5)
+                row.addView(button, LinearLayout.LayoutParams(0, dp(25), 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+            }
+            panel.addView(row, LinearLayout.LayoutParams(-1, dp(28)))
+        }
+        return panel
+    }
+
+    private fun insertBrowserText(value: String) {
+        val start = browserAddress.selectionStart.coerceAtLeast(0)
+        val end = browserAddress.selectionEnd.coerceAtLeast(0)
+        browserAddress.text?.replace(minOf(start, end), maxOf(start, end), value)
+    }
     private fun loadBrowserAddress() {
         var address = browserAddress.text.toString().trim()
         if (address.isBlank()) return
