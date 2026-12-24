@@ -42,7 +42,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
         val fitY = if (targetAspect > sourceAspect) 1f else targetAspect / sourceAspect
         val top = 0.5f + fitY * 0.14f
         val bottom = 0.5f + fitY * 0.46f
-        return floatArrayOf(0.08f, 0.23f, 0.26f, 0.41f, 0.44f, 0.59f, 0.62f, 0.77f, 0.80f, 0.95f, top, bottom)
+        return floatArrayOf(0.035f, 0.18f, 0.195f, 0.34f, 0.355f, 0.50f, 0.515f, 0.66f, 0.675f, 0.82f, 0.835f, 0.98f, top, bottom)
     }
 
     fun toEyePoint(point: Pair<Float, Float>): Pair<Float, Float> {
@@ -57,8 +57,8 @@ class HandTrackingOverlay(context: Context) : View(context) {
 
     fun menuHit(point: Pair<Float, Float>): Int {
         val b = menuBounds()
-        if (point.second !in b[10]..b[11]) return -1
-        for (button in 0..4) {
+        if (point.second !in b[12]..b[13]) return -1
+        for (button in 0..5) {
             if (point.first in b[button * 2]..b[button * 2 + 1]) return button
         }
         return -1
@@ -131,14 +131,14 @@ class HandTrackingOverlay(context: Context) : View(context) {
             val c = cursor
             val b = menuBounds()
             val hit = c?.let { menuHit(it) } ?: -1
-            val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "🌐 БРАУЗЕР", "✕")
+            val labels = listOf("■ СТОП", if (torchEnabled) "🔦 ВКЛ" else "🔦 ВЫКЛ", "📝 ЗАМЕТКА", "🌐 БРАУЗЕР", "🧊 КУБ", "✕")
             for (eye in 0..1) {
                 val offset = eye * eyeWidth
-                for (button in 0..4) {
+                for (button in 0..5) {
                     val left = offset + eyeWidth * b[button * 2]
                     val right = offset + eyeWidth * b[button * 2 + 1]
-                    val top = height * b[10]
-                    val bottom = height * b[11]
+                    val top = height * b[12]
+                    val bottom = height * b[13]
                     p.style = Paint.Style.FILL
                     p.color = if (hit == button) 0xFF247C67.toInt() else 0xE6223042.toInt()
                     canvas.drawRoundRect(left, top, right, bottom, height * 0.018f, height * 0.018f, p)
