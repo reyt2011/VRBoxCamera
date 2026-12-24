@@ -159,7 +159,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glUniform2f(fitHandle, fitX, fitY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         // The current device preview is upside down in landscape; apply a consistent 180-degree correction to every lens.
-        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 180).toDouble()).toFloat())
+        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 90).toDouble()).toFloat())
 
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(positionHandle)
