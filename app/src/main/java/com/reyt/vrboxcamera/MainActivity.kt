@@ -463,6 +463,7 @@ class MainActivity : AppCompatActivity() {
                 when (handOverlay.menuHit(point)) {
                     0 -> { handOverlay.menuVisible = false; stopRecording(); return }
                     1 -> toggleTorch()
+                    2 -> { handOverlay.menuVisible = false; handOverlay.cursor = null; handOverlay.pinching = false; return }
                 }
             }
         } else {
