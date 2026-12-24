@@ -563,6 +563,32 @@ class MainActivity : AppCompatActivity() {
         val fists = valid.filter { it.gesture == "Closed_Fist" && it.gestureScore >= .72f }
         val now = android.os.SystemClock.elapsedRealtime()
 
+        // Menu gesture is evaluated before browser/cube handlers, so those overlays
+        // cannot swallow the open-palm command. No canned classifier label is required.
+        val openPalm = valid.any { hand ->
+            listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18).count { (tip, pip) ->
+                distance(hand, tip, 0) > distance(hand, pip, 0) * 1.10f
+            } >= 4
+        }
+        if (openPalm) {
+            palmReleaseStartedMs = 0L
+            openPalmStableFrames++
+            if (openPalmStableFrames >= 2 && !palmGestureLatched) {
+                if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
+                if (now - palmHoldStartedMs >= 850L) {
+                    handOverlay.menuVisible = true
+                    palmGestureLatched = true
+                    palmHoldStartedMs = 0L
+                    openPalmStableFrames = 0
+                }
+            }
+        } else {
+            openPalmStableFrames = 0
+            palmHoldStartedMs = 0L
+            if (palmReleaseStartedMs == 0L) palmReleaseStartedMs = now
+            if (now - palmReleaseStartedMs >= 350L) palmGestureLatched = false
+        }
+
         // Browser remains one stereo window; scale transforms the whole panel without relaying out its pages.
         if (browserVisible) {
             if (fists.size >= 2) {
