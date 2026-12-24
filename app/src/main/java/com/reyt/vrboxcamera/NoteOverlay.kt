@@ -19,7 +19,7 @@ class NoteOverlay(context: Context) : View(context) {
     var visible = false
         set(v) { field = v; invalidate() }
     private var x = 0.20f
-    private var y = 0.20f
+    private var y = 0.12f
     private var dragMid: Pair<Float, Float>? = null
     private var keyLatched = false
     private var lastKeyAt = 0L
@@ -37,33 +37,42 @@ class NoteOverlay(context: Context) : View(context) {
     }
 
     private fun processHands(hands: List<List<Pair<Float, Float>>>) {
-        val sorted = hands.sortedBy { it[9].first }
-        val a = sorted.first(); val b = sorted.last()
-        val pa = a[8]; val pb = b[8]
-        val bothPinch = pinch(a) && pinch(b)
-        val mid = Pair((pa.first + pb.first)/2f, (pa.second + pb.second)/2f)
-        if (bothPinch && pa.second < y + .14f && pb.second < y + .14f) {
+        // Either hand can drag the note, close it, or press a key on its own.
+        val now = android.os.SystemClock.elapsedRealtime()
+        val activeHand = hands.sortedBy { it[9].first }.firstOrNull { pinch(it) }
+        if (activeHand == null) {
+            dragMid = null
+            keyLatched = false
+            return
+        }
+        val target = activeHand[8]
+        // Large close target in the note header's upper-right corner.
+        val closeLeft = x + .59f
+        val closeRight = x + .72f
+        val closeTop = y
+        val closeBottom = y + .12f
+        if (target.first in closeLeft..closeRight && target.second in closeTop..closeBottom) {
+            if (!keyLatched && now - lastKeyAt > 250L) {
+                visible = false
+                keyLatched = true
+                lastKeyAt = now
+            }
+            dragMid = null
+            return
+        }
+        // Pinching in the header moves the note with just that hand.
+        if (target.first in x..(x + .72f) && target.second in y..(y + .14f)) {
             val old = dragMid
             if (old != null) {
-                x = (x + mid.first - old.first).coerceIn(.02f, .72f)
-                y = (y + mid.second - old.second).coerceIn(.02f, .55f)
+                x = (x + target.first - old.first).coerceIn(.02f, .72f)
+                y = (y + target.second - old.second).coerceIn(.02f, .55f)
             }
-            dragMid = mid
+            dragMid = target
             keyLatched = false
             return
         }
         dragMid = null
-        // Left hand points at a key; right hand pinches to press it.
-        val target = a[8]
-        val rightPinch = pinch(b)
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (rightPinch && !keyLatched && now-lastKeyAt > 320L) {
-            if (target.first in (x + .60f)..(x + .70f) && target.second in y..(y + .09f)) {
-                visible = false
-                keyLatched = true
-                lastKeyAt = now
-                return
-            }
+        if (!keyLatched && now - lastKeyAt > 320L) {
             val key = keyAt(target.first, target.second)
             if (key != null) {
                 when (key) {
@@ -74,9 +83,9 @@ class NoteOverlay(context: Context) : View(context) {
                 }
                 prefs.edit().putString("text", noteText).apply()
                 lastKeyAt = now
+                keyLatched = true
             }
-            keyLatched = true
-        } else if (!rightPinch) keyLatched = false
+        }
     }
 
     private fun keyAt(px: Float, py: Float): String? {
@@ -101,7 +110,7 @@ class NoteOverlay(context: Context) : View(context) {
             bg.color=0xFF26364C.toInt()
             canvas.drawRoundRect(l,t,l+eyeW*.72f,t+height*.09f,18f,18f,bg)
             text.textSize=height*.035f
-            canvas.drawText("📝 ЗАМЕТКА                         ✕",l+18f,t+height*.06f,text)
+            canvas.drawText("📝 ЗАМЕТКА                 ✕",l+18f,t+height*.06f,text)
             text.textSize=height*.027f
             val lines=noteText.split("\n").take(7)
             lines.forEachIndexed { i,line -> canvas.drawText(line.take(42),l+18f,t+height*(.15f+i*.045f),text) }
@@ -119,7 +128,7 @@ class NoteOverlay(context: Context) : View(context) {
                 }
             }
             muted.textSize=height*.018f
-            canvas.drawText("ЛЕВАЯ РУКА — ВЫБОР • ПРАВАЯ — НАЖАТИЕ",l+18f,t+height*.69f,muted)
+            canvas.drawText("ЛЮБАЯ РУКА: НАВЕСТИ И СЖАТЬ ПАЛЬЦЫ",l+18f,t+height*.69f,muted)
         }
     }
 }
