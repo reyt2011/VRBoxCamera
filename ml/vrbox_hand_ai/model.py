@@ -7,7 +7,7 @@ Hand slots are ordered left-to-right by wrist x-coordinate.
 import torch
 from torch import nn
 import torch.nn.functional as F
-from torchvision.models import mobilenet_v3_small
+from torchvision.models import MobileNet_V3_Small_Weights, mobilenet_v3_small
 
 
 class ConvNormAct(nn.Sequential):
@@ -22,9 +22,10 @@ class ConvNormAct(nn.Sequential):
 class VRBoxHandAI(nn.Module):
     """MobileNetV3-Small encoder with a lightweight landmark heatmap decoder."""
 
-    def __init__(self):
+    def __init__(self, imagenet_init: bool = False):
         super().__init__()
-        self.encoder = mobilenet_v3_small(weights=None).features
+        weights = MobileNet_V3_Small_Weights.DEFAULT if imagenet_init else None
+        self.encoder = mobilenet_v3_small(weights=weights).features
         self.reduce = ConvNormAct(576, 128)
         self.up1 = ConvNormAct(128, 96)
         self.up2 = ConvNormAct(96, 64)
