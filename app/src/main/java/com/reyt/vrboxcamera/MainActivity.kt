@@ -515,6 +515,37 @@ class MainActivity : AppCompatActivity() {
     // Any detected hand can open the menu and operate it independently.
     // Hold one open palm for two seconds; use that same hand to point and pinch.
     private fun updatePalmMenuGesture(hands: List<List<Pair<Float, Float>>>) {
+        if (browserVisible) {
+            fun pinchRatio(hand: List<Pair<Float, Float>>): Float {
+                fun d(a: Int, b: Int): Float {
+                    val dx = hand[a].first - hand[b].first
+                    val dy = hand[a].second - hand[b].second
+                    return kotlin.math.sqrt(dx * dx + dy * dy)
+                }
+                return d(4, 8) / d(0, 9).coerceAtLeast(.025f)
+            }
+            val hand = hands.firstOrNull { it.size >= 21 && pinchRatio(it) < .30f }
+            if (hand == null) browserPinchLatched = false
+            else if (!browserPinchLatched) {
+                browserPinchLatched = true
+                val point = handOverlay.toEyePoint(hand[8])
+                val y = point.second * browserLayer.height - dp(54)
+                if (y > 0f) browserPages.forEach { page ->
+                    if (page.width > 0 && page.height > 0) {
+                        val x = (point.first * page.width).coerceIn(1f, page.width - 1f)
+                        val py = y.coerceIn(1f, page.height - 1f)
+                        val down = android.os.SystemClock.uptimeMillis()
+                        val e1 = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, py, 0)
+                        val e2 = MotionEvent.obtain(down, down + 70, MotionEvent.ACTION_UP, x, py, 0)
+                        page.dispatchTouchEvent(e1); page.dispatchTouchEvent(e2)
+                        e1.recycle(); e2.recycle()
+                    }
+                }
+            }
+            handOverlay.cursor = hand?.let { handOverlay.toEyePoint(it[8]) }
+            handOverlay.pinching = hand != null
+            return
+        } else browserPinchLatched = false
         fun distance(points: List<Pair<Float, Float>>, a: Int, b: Int): Float {
             val dx = points[a].first - points[b].first
             val dy = points[a].second - points[b].second
