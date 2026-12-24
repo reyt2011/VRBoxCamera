@@ -1121,7 +1121,7 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun showStreamingDialog() {
-        if (streamingActive) { stopScreenStream(); return }
+        if (streamingActive) { stopCameraStream(); return }
         val input = EditText(this).apply {
             hint = "https://....trycloudflare.com"
             setSingleLine(true)
@@ -1200,7 +1200,7 @@ class MainActivity : AppCompatActivity() {
                     StreamDiagnostics.log(applicationContext, message)
                     runOnUiThread {
                         status.text = message
-                        stopScreenStream(message)
+                        stopCameraStream(message)
                         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     }
                 }
@@ -1215,13 +1215,13 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             StreamDiagnostics.error(applicationContext, e)
             status.text = "Ошибка запуска трансляции: " + (e.localizedMessage ?: "неизвестно")
-            stopScreenStream()
+            stopCameraStream()
         }
     }
 
-    private fun stopScreenStream(statusMessage: String = "Трансляция остановлена") {
-        try { screenStreamer?.close() } catch (_: Exception) {}
-        screenStreamer = null
+    private fun stopCameraStream(statusMessage: String = "Трансляция остановлена") {
+        try { cameraStreamer?.close() } catch (_: Exception) {}
+        cameraStreamer = null
         streamingActive = false
         if (::streamDot.isInitialized) streamDot.visibility = View.GONE
         try { stopService(Intent(this, StreamForegroundService::class.java)) } catch (_: Exception) {}
@@ -1229,13 +1229,14 @@ class MainActivity : AppCompatActivity() {
         if (::controlsScroll.isInitialized && !recordingActive) controlsScroll.visibility = View.VISIBLE
         if (::stopButton.isInitialized && !recordingActive) stopButton.visibility = View.GONE
         if (::status.isInitialized) status.text = statusMessage
+        if (!isFinishing && !isDestroyed) startCamera()
     }
 
     private fun stopRecording() {
         countdownTimer?.cancel()
         countdownTimer = null
         val hadStream = streamingActive
-        if (hadStream) stopScreenStream()
+        if (hadStream) stopCameraStream()
         if (!recordingActive && !camera2RecordingActive && recording == null) return
         if (camera2RecordingActive) {
             stopCamera2Recording()
@@ -1252,14 +1253,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        if (!requestingProjectionPermission) closeDirectCamera2Preview()
+        closeDirectCamera2Preview()
         if (::stereoPreview.isInitialized) stereoPreview.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
         countdownTimer?.cancel()
-        stopScreenStream()
+        stopCameraStream()
         recording?.stop()
         closeDirectCamera2Preview()
         cameraProvider?.unbindAll()
