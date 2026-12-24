@@ -70,7 +70,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             val st = cameraTexture ?: return@queueEvent
             try {
                 bufferWidth = 1280
-                bufferHeight = 960
+                bufferHeight = 720
                 rotationDegrees = 90
                 st.setDefaultBufferSize(bufferWidth, bufferHeight)
                 cameraSurface?.release()
@@ -142,7 +142,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         val rotated = rotationDegrees % 180 != 0
         val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
         // CONTAIN: preserve the complete native camera frame and its aspect ratio.
-        // Each eye gets the full 4:3 image; unused viewport space is letterboxed,
+        // Each eye gets the full 16:9 frame with its proportions preserved; unused viewport space is letterboxed,
         // never stretched or cropped.
         val fitX: Float
         val fitY: Float
