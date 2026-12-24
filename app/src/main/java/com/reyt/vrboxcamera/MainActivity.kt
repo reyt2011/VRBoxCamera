@@ -173,7 +173,6 @@ class MainActivity : AppCompatActivity() {
         stopButton = Button(this).apply {
             text = "■  СТОП"
             textSize = 14f
-            visibility = View.GONE
             setOnClickListener { stopRecording() }
         }
         styleButton(stopButton, 0xFF3A202A.toInt(), 0xFFFFAAB2.toInt(), 16)
