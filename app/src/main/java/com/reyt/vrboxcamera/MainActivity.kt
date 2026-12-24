@@ -71,7 +71,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var controlsPanel: LinearLayout
     private lateinit var controlsScroll: ScrollView
     private lateinit var streamButton: Button
-    private lateinit var centerMarker: View
     private lateinit var recordDot: View
     private lateinit var streamDot: View
 
@@ -144,16 +143,6 @@ class MainActivity : AppCompatActivity() {
         }
         stereoPreview = StereoPreviewView(this)
         previewArea.addView(stereoPreview, FrameLayout.LayoutParams(-1, -1))
-        centerMarker = View(this).apply {
-            background = GradientDrawable().apply {
-                setColor(0xFF000000.toInt())
-                setStroke(dp(2), 0xFFFFFFFF.toInt())
-                cornerRadius = dp(2).toFloat()
-            }
-            isClickable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        previewArea.addView(centerMarker, FrameLayout.LayoutParams(dp(4), dp(54), Gravity.CENTER))
         val indicatorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = false }
         recordDot = View(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFF303B.toInt()) }
