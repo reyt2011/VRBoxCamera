@@ -12,9 +12,13 @@ class SpatialCubeOverlay(context: Context) : View(context) {
     var visibleCube = false
         set(value) { field = value; invalidate() }
     var centerXNorm = 0.5f
+        set(value) { field = value; invalidate() }
     var centerYNorm = 0.5f
+        set(value) { field = value; invalidate() }
     var cubeScale = 1f
+        set(value) { field = value; invalidate() }
     var angle = 0f
+        set(value) { field = value; invalidate() }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF61E8FF.toInt()
