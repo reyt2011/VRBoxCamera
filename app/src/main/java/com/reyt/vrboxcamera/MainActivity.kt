@@ -66,6 +66,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordingMenu: LinearLayout
     private lateinit var torchButton: Button
     private var torchOn = false
+    private var palmHoldStartedMs = 0L
+    private var palmReleaseStartedMs = 0L
+    private var palmGestureLatched = false
     private var directRequest: CaptureRequest.Builder? = null
     private lateinit var cameraButton: Button
     private lateinit var cameraRotationButton: Button
@@ -192,20 +195,6 @@ class MainActivity : AppCompatActivity() {
         previewArea.addView(recordingMenu, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(18)
         })
-        var lastPreviewTap = 0L
-        previewArea.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_UP && recordingActive) {
-                val now = System.currentTimeMillis()
-                if (now - lastPreviewTap in 1..450) {
-                    recordingMenu.visibility = if (recordingMenu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                    stopButton.visibility = View.VISIBLE
-                    lastPreviewTap = 0L
-                } else {
-                    lastPreviewTap = now
-                }
-            }
-            true
-        }
         root.addView(previewArea, FrameLayout.LayoutParams(-1, -1))
 
         controlsPanel = LinearLayout(this).apply {
@@ -423,6 +412,51 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Hold an open palm for two seconds. A release is required before the next toggle.
+    // Called on the UI thread by both CameraX and Camera2 hand analyzers.
+    private fun updatePalmMenuGesture(hands: List<List<Pair<Float, Float>>>) {
+        if (!recordingActive) {
+            palmHoldStartedMs = 0L
+            palmReleaseStartedMs = 0L
+            palmGestureLatched = false
+            return
+        }
+        fun isOpenPalm(points: List<Pair<Float, Float>>): Boolean {
+            if (points.size < 21) return false
+            fun distance(a: Int, b: Int): Float {
+                val dx = points[a].first - points[b].first
+                val dy = points[a].second - points[b].second
+                return kotlin.math.sqrt(dx * dx + dy * dy)
+            }
+            // Four extended fingers, with straight middle joints. Thumb may vary.
+            return listOf(5, 9, 13, 17).all { base ->
+                val proximal = distance(base, base + 1)
+                val distal = distance(base + 1, base + 3)
+                val straight = distance(base, base + 3)
+                proximal > 0.008f && distal > 0.008f &&
+                    straight > (proximal + distal) * 0.85f &&
+                    distance(0, base + 3) > distance(0, base + 1) * 1.12f
+            }
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val open = hands.any { isOpenPalm(it) }
+        if (!open) {
+            palmHoldStartedMs = 0L
+            if (palmReleaseStartedMs == 0L) palmReleaseStartedMs = now
+            if (now - palmReleaseStartedMs >= 400L) palmGestureLatched = false
+            return
+        }
+        palmReleaseStartedMs = 0L
+        if (palmGestureLatched) return
+        if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
+        if (now - palmHoldStartedMs >= 2000L) {
+            recordingMenu.visibility = if (recordingMenu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            stopButton.visibility = View.VISIBLE
+            palmGestureLatched = true
+            palmHoldStartedMs = 0L
+        }
+    }
+
     private fun updateTorchLabel(enabled: Boolean) {
         torchOn = enabled
         torchButton.text = if (enabled) "ФОНАРИК • ВКЛ" else "ФОНАРИК • ВЫКЛ"
@@ -598,6 +632,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (!handTrackingEnabled) return@runOnUiThread
                         handOverlay.updateHands(hands)
+                        updatePalmMenuGesture(hands)
                         val found = hands.isNotEmpty()
                         handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
                         handTrackingStatus.background = rounded(if (found) 0xCC176B4B.toInt() else 0xCC7A2630.toInt(), 10)
@@ -698,6 +733,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (!handTrackingEnabled) return@runOnUiThread
                         handOverlay.updateHands(hands)
+                        updatePalmMenuGesture(hands)
                         val found = hands.isNotEmpty()
                         handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
                         handTrackingStatus.background = rounded(if (found) 0xCC176B4B.toInt() else 0xCC7A2630.toInt(), 10)
