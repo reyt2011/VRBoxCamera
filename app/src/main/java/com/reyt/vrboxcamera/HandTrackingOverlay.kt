@@ -27,6 +27,15 @@ class HandTrackingOverlay(context: Context) : View(context) {
     var pinching = false
         set(value) { field = value; invalidate() }
     private val menuPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    fun toEyePoint(point: Pair<Float, Float>): Pair<Float, Float> {
+        val eyeWidth = (width / 2f).coerceAtLeast(1f)
+        val h = height.toFloat().coerceAtLeast(1f)
+        val targetAspect = eyeWidth / h
+        val sourceAspect = 16f / 9f
+        val fitX = if (targetAspect > sourceAspect) sourceAspect / targetAspect else 1f
+        val fitY = if (targetAspect > sourceAspect) 1f else targetAspect / sourceAspect
+        return Pair(0.5f + (point.first - 0.5f) * fitX, 0.5f + (point.second - 0.5f) * fitY)
+    }
     fun menuHit(point: Pair<Float, Float>): Int {
         val x = point.first
         if (point.second !in 0.72f..0.90f) return -1
