@@ -106,6 +106,8 @@ class MainActivity : AppCompatActivity() {
     private var browserResizeStartDistance = 0f
     private var browserResizeStartWidth = 0
     private var browserResizeStartHeight = 0
+    private var browserResizeStartLeft = 0
+    private var browserResizeStartTop = 0
     private var browserResizeStartCenter: Pair<Float, Float>? = null
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -541,15 +543,15 @@ class MainActivity : AppCompatActivity() {
                 val p2 = handOverlay.toEyePoint(fists[1][8])
                 val dx = p1.first - p2.first; val dy = p1.second - p2.second
                 val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(.04f)
-                if (browserResizeStartDistance <= 0f) { browserResizeStartDistance = dist; browserResizeStartWidth = browserLayer.width; browserResizeStartHeight = browserLayer.height; browserResizeStartCenter = Pair((p1.first+p2.first)/2f,(p1.second+p2.second)/2f) }
+                if (browserResizeStartDistance <= 0f) { browserResizeStartDistance = dist; browserResizeStartWidth = browserLayer.width; browserResizeStartHeight = browserLayer.height; browserResizeStartLeft = lp.leftMargin; browserResizeStartTop = lp.topMargin; browserResizeStartCenter = Pair((p1.first+p2.first)/2f,(p1.second+p2.second)/2f) }
                 else {
                     val ratio = dist / browserResizeStartDistance
                     val w = (browserResizeStartWidth * ratio).toInt().coerceIn((parent.width*.42f).toInt(),(parent.width*.94f).toInt())
                     val h = (browserResizeStartHeight * ratio).toInt().coerceIn((parent.height*.42f).toInt(),(parent.height*.94f).toInt())
                     val center = Pair((p1.first+p2.first)/2f,(p1.second+p2.second)/2f); val start = browserResizeStartCenter ?: center
                     lp.width=w; lp.height=h
-                    lp.leftMargin=(lp.leftMargin+(center.first-start.first)*parent.width-(w-browserResizeStartWidth)/2).toInt().coerceIn(0,(parent.width-w).coerceAtLeast(0))
-                    lp.topMargin=(lp.topMargin+(center.second-start.second)*parent.height-(h-browserResizeStartHeight)/2).toInt().coerceIn(0,(parent.height-h).coerceAtLeast(0))
+                    lp.leftMargin=(browserResizeStartLeft+(center.first-start.first)*parent.width-(w-browserResizeStartWidth)/2).toInt().coerceIn(0,(parent.width-w).coerceAtLeast(0))
+                    lp.topMargin=(browserResizeStartTop+(center.second-start.second)*parent.height-(h-browserResizeStartHeight)/2).toInt().coerceIn(0,(parent.height-h).coerceAtLeast(0))
                     browserLayer.layoutParams=lp
                 }
                 browserDragPoint=null; browserPinchLatched=false; handOverlay.cursor=Pair((p1.first+p2.first)/2f,(p1.second+p2.second)/2f); handOverlay.pinching=false; return
@@ -677,6 +679,14 @@ class MainActivity : AppCompatActivity() {
         val start = browserAddress.selectionStart.coerceAtLeast(0)
         val end = browserAddress.selectionEnd.coerceAtLeast(0)
         browserAddress.text?.replace(minOf(start, end), maxOf(start, end), value)
+    }
+    private fun rebuildBrowserKeyboard() {
+        val parent = browserKeyboard.parent as? android.view.ViewGroup ?: return
+        val index = parent.indexOfChild(browserKeyboard)
+        parent.removeView(browserKeyboard)
+        browserKeyboard = buildBrowserKeyboard()
+        parent.addView(browserKeyboard, index, LinearLayout.LayoutParams(-1, dp(148)))
+        browserKeyboard.visibility = View.VISIBLE
     }
     private fun loadBrowserAddress() {
         var address = browserAddress.text.toString().trim()
