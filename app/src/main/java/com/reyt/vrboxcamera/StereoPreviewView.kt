@@ -141,18 +141,19 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
         val rotated = rotationDegrees % 180 != 0
         val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
-        // FIT (not FILL): preserve the camera frame's aspect ratio.
-        // Empty areas are rendered black instead of squeezing/cropping 16:9 into each eye.
-        val fitX: Float
-        val fitY: Float
+        // FILL each eye viewport: crop the excess source area instead of
+        // fitting the full frame with black bars. Keep the image proportions.
+        val cropX: Float
+        val cropY: Float
         if (targetAspect > sourceAspect) {
-            fitX = 1f
-            fitY = sourceAspect / targetAspect
+            cropX = 1f
+            cropY = sourceAspect / targetAspect
         } else {
-            fitX = targetAspect / sourceAspect
-            fitY = 1f
+            cropX = targetAspect / sourceAspect
+            cropY = 1f
         }
-        GLES20.glUniform2f(fitHandle, fitX, fitY)
+        GLES20.glUniform2f(cropHandle, cropX, cropY)
+        GLES20.glUniform2f(fitHandle, 1f, 1f)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         // The current device preview is upside down in landscape; apply a consistent 180-degree correction to every lens.
         GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 180).toDouble()).toFloat())
@@ -243,9 +244,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
-                // Shrink the video quad inside each eye to preserve source proportions.
-                // The eye mask remains fixed, so the unused area is naturally black.
-                gl_Position = vec4(aPosition.xy * uFit, aPosition.zw);
+                // Fill the complete eye viewport; source aspect is preserved by UV cropping.
+                gl_Position = aPosition;
                 vPosition = aPosition.xy;
                 vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
             }
@@ -266,7 +266,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
                 float s = sin(uRotation);
                 vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
                 rotated.x = -rotated.x;
-                vec2 uv = rotated + 0.5;
+                vec2 uv = (rotated * uCrop) + 0.5;
                 gl_FragColor = texture2D(sTexture, uv);
             }
         """
