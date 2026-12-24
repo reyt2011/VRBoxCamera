@@ -21,12 +21,12 @@ class StreamForegroundService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }.setContentTitle("VRBoxCamera")
-            .setContentText("Идёт трансляция экрана")
+            .setContentText("Идёт трансляция камеры")
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(4102, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            startForeground(4102, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
         } else {
             startForeground(4102, notification)
         }
