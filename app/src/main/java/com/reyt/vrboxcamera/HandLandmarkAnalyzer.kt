@@ -2,7 +2,8 @@ package com.reyt.vrboxcamera
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Rect
+import android.graphics.Matrix
+import android.media.Image
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
@@ -13,7 +14,7 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker.HandLandm
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Lightweight CameraX analyzer used only while the hand-test mode is enabled. */
+/** Shared MediaPipe hand analyzer for CameraX and direct Camera2 image streams. */
 class HandLandmarkAnalyzer(
     context: Context,
     private val onHands: (List<List<Pair<Float, Float>>>) -> Unit,
@@ -21,6 +22,7 @@ class HandLandmarkAnalyzer(
 ) : ImageAnalysis.Analyzer, AutoCloseable {
     private val busy = AtomicBoolean(false)
     @Volatile private var lastTimestampMs = 0L
+    @Volatile private var closed = false
     private val landmarker: HandLandmarker
 
     init {
@@ -37,21 +39,18 @@ class HandLandmarkAnalyzer(
     }
 
     override fun analyze(image: ImageProxy) {
-        if (!busy.compareAndSet(false, true)) {
+        if (closed || !busy.compareAndSet(false, true)) {
             image.close()
             return
         }
         try {
-            val bitmap = image.toHandBitmap()
-            val mpImage = BitmapImageBuilder(bitmap).build()
-            val timestampMs = (image.imageInfo.timestamp / 1_000_000L).coerceAtLeast(lastTimestampMs + 1L)
-            lastTimestampMs = timestampMs
-            val result = landmarker.detectForVideo(mpImage, timestampMs)
-            val hands = result.landmarks().map { landmarks ->
-                landmarks.map { point -> Pair(point.x(), point.y()) }
-            }
-            onHands(hands)
-            bitmap.recycle()
+            process(
+                image.width, image.height,
+                image.planes[0].buffer, image.planes[0].rowStride, image.planes[0].pixelStride,
+                image.planes[1].buffer, image.planes[1].rowStride, image.planes[1].pixelStride,
+                image.planes[2].buffer, image.planes[2].rowStride, image.planes[2].pixelStride,
+                image.imageInfo.rotationDegrees, image.imageInfo.timestamp
+            )
         } catch (e: Exception) {
             onError(e.localizedMessage ?: e.javaClass.simpleName)
         } finally {
@@ -60,51 +59,91 @@ class HandLandmarkAnalyzer(
         }
     }
 
-    override fun close() {
-        landmarker.close()
+    /** Called with an ImageReader frame from the direct Camera2 preview session. Takes ownership of image. */
+    fun analyzeCamera2(image: Image, rotationDegrees: Int) {
+        if (closed || !busy.compareAndSet(false, true)) {
+            image.close()
+            return
+        }
+        try {
+            val p = image.planes
+            process(
+                image.width, image.height,
+                p[0].buffer, p[0].rowStride, p[0].pixelStride,
+                p[1].buffer, p[1].rowStride, p[1].pixelStride,
+                p[2].buffer, p[2].rowStride, p[2].pixelStride,
+                rotationDegrees, image.timestamp
+            )
+        } catch (e: Exception) {
+            onError(e.localizedMessage ?: e.javaClass.simpleName)
+        } finally {
+            image.close()
+            busy.set(false)
+        }
     }
 
-    private fun ImageProxy.toHandBitmap(): Bitmap {
-        // Downsample before inference: hand tracking does not need the full preview resolution.
-        val w = (width / 2).coerceAtLeast(1)
-        val h = (height / 2).coerceAtLeast(1)
-        val sourceW = width
-        val sourceH = height
-        val yPlane = planes[0]
-        val uPlane = planes[1]
-        val vPlane = planes[2]
-        val yBuf = yPlane.buffer
-        val uBuf = uPlane.buffer
-        val vBuf = vPlane.buffer
-        val yBase = yBuf.position()
-        val uBase = uBuf.position()
-        val vBase = vBuf.position()
-        val out = IntArray(w * h)
-        for (row in 0 until h) {
-            val sourceY = (row * sourceH / h).coerceAtMost(sourceH - 1)
-            val yRow = yBase + sourceY * yPlane.rowStride
-            val uvRow = uBase + (sourceY shr 1) * uPlane.rowStride
-            val vvRow = vBase + (sourceY shr 1) * vPlane.rowStride
-            for (col in 0 until w) {
-                val sourceX = (col * sourceW / w).coerceAtMost(sourceW - 1)
-                val yy = (yBuf.get(yRow + sourceX).toInt() and 0xff) - 16
-                val uvIndex = (sourceX shr 1) * uPlane.pixelStride
-                val u = (uBuf.get(uvRow + uvIndex).toInt() and 0xff) - 128
-                val v = (vBuf.get(vvRow + uvIndex).toInt() and 0xff) - 128
+    private fun process(
+        width: Int, height: Int,
+        yBuffer: ByteBuffer, yRowStride: Int, yPixelStride: Int,
+        uBuffer: ByteBuffer, uRowStride: Int, uPixelStride: Int,
+        vBuffer: ByteBuffer, vRowStride: Int, vPixelStride: Int,
+        rotationDegrees: Int, timestampNs: Long
+    ) {
+        val bitmap = toBitmap(
+            width, height, yBuffer, yRowStride, yPixelStride,
+            uBuffer, uRowStride, uPixelStride, vBuffer, vRowStride, vPixelStride,
+            rotationDegrees
+        )
+        try {
+            val mpImage = BitmapImageBuilder(bitmap).build()
+            val timestampMs = (timestampNs / 1_000_000L).coerceAtLeast(lastTimestampMs + 1L)
+            lastTimestampMs = timestampMs
+            val result = landmarker.detectForVideo(mpImage, timestampMs)
+            onHands(result.landmarks().map { landmarks ->
+                landmarks.map { point -> Pair(point.x(), point.y()) }
+            })
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun toBitmap(
+        width: Int, height: Int,
+        yBuffer: ByteBuffer, yRowStride: Int, yPixelStride: Int,
+        uBuffer: ByteBuffer, uRowStride: Int, uPixelStride: Int,
+        vBuffer: ByteBuffer, vRowStride: Int, vPixelStride: Int,
+        rotationDegrees: Int
+    ): Bitmap {
+        val outW = (width / 2).coerceAtLeast(1)
+        val outH = (height / 2).coerceAtLeast(1)
+        val yBase = yBuffer.position()
+        val uBase = uBuffer.position()
+        val vBase = vBuffer.position()
+        val out = IntArray(outW * outH)
+        for (row in 0 until outH) {
+            val sy = (row * height / outH).coerceAtMost(height - 1)
+            for (col in 0 until outW) {
+                val sx = (col * width / outW).coerceAtMost(width - 1)
+                val yy = (yBuffer.get(yBase + sy * yRowStride + sx * yPixelStride).toInt() and 0xff) - 16
+                val u = (uBuffer.get(uBase + (sy shr 1) * uRowStride + (sx shr 1) * uPixelStride).toInt() and 0xff) - 128
+                val v = (vBuffer.get(vBase + (sy shr 1) * vRowStride + (sx shr 1) * vPixelStride).toInt() and 0xff) - 128
                 val y = (if (yy < 0) 0 else yy) * 1192
                 val r = (y + 1634 * v).coerceIn(0, 262143)
                 val g = (y - 833 * v - 400 * u).coerceIn(0, 262143)
                 val b = (y + 2066 * u).coerceIn(0, 262143)
-                out[row * w + col] = (0xff shl 24) or
-                    ((r shr 10) shl 16) or ((g shr 10) shl 8) or (b shr 10)
+                out[row * outW + col] = (0xff shl 24) or ((r shr 10) shl 16) or ((g shr 10) shl 8) or (b shr 10)
             }
         }
-        val bitmap = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
-        val rotation = imageInfo.rotationDegrees
-        if (rotation == 0) return bitmap
-        val matrix = android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }
+        val bitmap = Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
+        if (rotationDegrees % 360 == 0) return bitmap
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
         val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         bitmap.recycle()
         return rotated
+    }
+
+    override fun close() {
+        closed = true
+        landmarker.close()
     }
 }
