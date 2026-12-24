@@ -35,10 +35,10 @@ class HandLandmarkAnalyzer(
             return HandLandmarkerOptions.builder()
                 .setBaseOptions(baseBuilder.build())
                 .setRunningMode(RunningMode.VIDEO)
-                .setNumHands(2)
-                .setMinHandDetectionConfidence(0.45f)
-                .setMinHandPresenceConfidence(0.45f)
-                .setMinTrackingConfidence(0.45f)
+                .setNumHands(1)
+                .setMinHandDetectionConfidence(0.35f)
+                .setMinHandPresenceConfidence(0.35f)
+                .setMinTrackingConfidence(0.35f)
                 .build()
         }
         landmarker = try {
