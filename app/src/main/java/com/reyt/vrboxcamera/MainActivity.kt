@@ -99,7 +99,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var recordDot: View
     private lateinit var handTrackingButton: Button
     private lateinit var trackerModeButton: Button
+    private lateinit var handVisualButton: Button
     private var trackerDelegateMode = TrackerDelegateMode.AUTO
+    private var handVisualMode = HandVisualMode.COLORED
     private lateinit var handOverlay: HandTrackingOverlay
     private lateinit var noteOverlay: NoteOverlay
     private lateinit var handTrackingStatus: TextView
@@ -172,6 +174,10 @@ class MainActivity : AppCompatActivity() {
             TrackerDelegateMode.valueOf(getSharedPreferences("vrbox_settings", MODE_PRIVATE)
                 .getString("tracker_delegate", "AUTO") ?: "AUTO")
         } catch (_: Exception) { TrackerDelegateMode.AUTO }
+        handVisualMode = try {
+            HandVisualMode.valueOf(getSharedPreferences("vrbox_settings", MODE_PRIVATE)
+                .getString("hand_visual_mode", "COLORED") ?: "COLORED")
+        } catch (_: Exception) { HandVisualMode.COLORED }
         // Keep the manually selected lens (especially the marked ultra-wide) across launches.
         val cameraPrefs = getSharedPreferences("vrbox_camera_settings", MODE_PRIVATE)
         selectedCameraId = cameraPrefs.getString("selected_camera_id", null)
@@ -277,7 +283,10 @@ class MainActivity : AppCompatActivity() {
         }
         browserLayer.addView(browserStereoWindow, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * .84f).toInt(), (resources.displayMetrics.heightPixels * .92f).toInt(), Gravity.CENTER))
         previewArea.addView(browserLayer, FrameLayout.LayoutParams(-1, -1))
-        handOverlay = HandTrackingOverlay(this).apply { isClickable = false }
+        handOverlay = HandTrackingOverlay(this).apply {
+            isClickable = false
+            visualMode = handVisualMode
+        }
         previewArea.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
         noteOverlay = NoteOverlay(this).apply { isClickable = false }
         previewArea.addView(noteOverlay, FrameLayout.LayoutParams(-1, -1))
@@ -363,6 +372,14 @@ class MainActivity : AppCompatActivity() {
         styleButton(trackerModeButton, 0xFF253B55.toInt(), 0xFFB8DCFF.toInt(), 12)
         controlsPanel.addView(trackerModeButton, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) })
         updateTrackerModeButton()
+
+        handVisualButton = Button(this).apply {
+            textSize = 10f
+            setOnClickListener { cycleHandVisualMode() }
+        }
+        styleButton(handVisualButton, 0xFF34304F.toInt(), 0xFFE0D7FF.toInt(), 12)
+        controlsPanel.addView(handVisualButton, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) })
+        updateHandVisualModeButton()
 
         cameraButton = Button(this).apply {
             text = "↻  СМЕНИТЬ КАМЕРУ"
@@ -946,6 +963,28 @@ class MainActivity : AppCompatActivity() {
 
 
 
+
+
+    private fun updateHandVisualModeButton() {
+        if (!::handVisualButton.isInitialized) return
+        handVisualButton.text = when (handVisualMode) {
+            HandVisualMode.COLORED -> "РУКИ • ЦВЕТНАЯ 2.5D"
+            HandVisualMode.SKELETON -> "РУКИ • ТОЧКИ + ЛИНИИ"
+            HandVisualMode.HIDDEN -> "РУКИ • СКРЫТЫ"
+        }
+    }
+
+    private fun cycleHandVisualMode() {
+        handVisualMode = when (handVisualMode) {
+            HandVisualMode.COLORED -> HandVisualMode.SKELETON
+            HandVisualMode.SKELETON -> HandVisualMode.HIDDEN
+            HandVisualMode.HIDDEN -> HandVisualMode.COLORED
+        }
+        getSharedPreferences("vrbox_settings", MODE_PRIVATE).edit()
+            .putString("hand_visual_mode", handVisualMode.name).apply()
+        if (::handOverlay.isInitialized) handOverlay.visualMode = handVisualMode
+        updateHandVisualModeButton()
+    }
 
     private fun updateTrackerModeButton() {
         if (!::trackerModeButton.isInitialized) return
