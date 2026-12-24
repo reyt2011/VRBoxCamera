@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private var browserVisible = false
     private var browserPinchLatched = false
     private lateinit var browserKeyboard: LinearLayout
+    private var browserKeyboardRussian = true
     private var browserDragPoint: Pair<Float, Float>? = null
     private var browserResizeStartDistance = 0f
     private var browserResizeStartWidth = 0
@@ -562,7 +563,10 @@ class MainActivity : AppCompatActivity() {
             if(hand==null) browserPinchLatched=false
             else if(!browserPinchLatched) {
                 browserPinchLatched=true
-                val point=handOverlay.toEyePoint(hand[8]); val x=point.first*browserLayer.width; val y=point.second*browserLayer.height
+                val point=handOverlay.toEyePoint(hand[8])
+                val parent=browserLayer.parent as? View
+                val x=if(parent!=null) point.first*parent.width-browserLayer.left else -1f
+                val y=if(parent!=null) point.second*parent.height-browserLayer.top else -1f
                 if(x in 0f..browserLayer.width.toFloat() && y in 0f..browserLayer.height.toFloat()) {
                     val now=android.os.SystemClock.uptimeMillis()
                     val down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0)
@@ -635,12 +639,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildBrowserKeyboard(): LinearLayout {
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(3), dp(2), dp(3), dp(2)); background = rounded(0xEE1A2638.toInt(), 8) }
-        val rows = listOf(
+        val rows = if (browserKeyboardRussian) listOf(
             listOf("1","2","3","4","5","6","7","8","9","0"),
             listOf("Й","Ц","У","К","Е","Н","Г","Ш","Щ","З","Х"),
             listOf("Ф","Ы","В","А","П","Р","О","Л","Д","Ж","Э"),
             listOf("Я","Ч","С","М","И","Т","Ь","Б","Ю","⌫"),
             listOf("EN","ПРОБЕЛ",".","ГОТОВО")
+        ) else listOf(
+            listOf("1","2","3","4","5","6","7","8","9","0"),
+            listOf("Q","W","E","R","T","Y","U","I","O","P"),
+            listOf("A","S","D","F","G","H","J","K","L"),
+            listOf("Z","X","C","V","B","N","M","⌫"),
+            listOf("РУС","ПРОБЕЛ",".","ГОТОВО")
         )
         rows.forEach { keys ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
@@ -650,7 +660,8 @@ class MainActivity : AppCompatActivity() {
                         "⌫" -> { val p = browserAddress.selectionStart.coerceAtLeast(0); if (p > 0) browserAddress.text?.delete(p - 1, p) }
                         "ПРОБЕЛ" -> insertBrowserText(" ")
                         "ГОТОВО" -> { panel.visibility = View.GONE; browserAddress.clearFocus(); loadBrowserAddress() }
-                        "EN" -> Toast.makeText(this@MainActivity, "Для английской раскладки добавлю переключатель отдельно", Toast.LENGTH_SHORT).show()
+                        "EN" -> { browserKeyboardRussian = false; rebuildBrowserKeyboard() }
+                        "РУС" -> { browserKeyboardRussian = true; rebuildBrowserKeyboard() }
                         else -> insertBrowserText(key)
                     }
                 } }
