@@ -105,6 +105,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var handOverlay: HandTrackingOverlay
     private lateinit var noteOverlay: NoteOverlay
     private lateinit var handTrackingStatus: TextView
+    private var lastHandStatusCount = -1
+    private val handFoundBackground by lazy { rounded(0xCC176B4B.toInt(), 10) }
+    private val handMissingBackground by lazy { rounded(0xCC7A2630.toInt(), 10) }
     private lateinit var browserLayer: FrameLayout
     private lateinit var browserAddress: TextView
     private val browserAddressViews = mutableListOf<TextView>()
@@ -259,6 +262,7 @@ class MainActivity : AppCompatActivity() {
                 settings.javaScriptEnabled = true
                 settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                 settings.domStorageEnabled = true
+                settings.offscreenPreRaster = false
                 settings.loadsImagesAutomatically = true
                 settings.mediaPlaybackRequiresUserGesture = false
                 settings.useWideViewPort = true
@@ -861,6 +865,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleBrowser(show: Boolean) {
+        if (browserVisible == show) return
         browserVisible = show
         browserLayer.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
@@ -1127,16 +1132,20 @@ class MainActivity : AppCompatActivity() {
                         handOverlay.updateHands(hands)
                         noteOverlay.updateHands(hands)
                         updatePalmMenuGesture(hands)
-                        val found = hands.isNotEmpty()
-                        handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
-                        handTrackingStatus.background = rounded(if (found) 0xCC176B4B.toInt() else 0xCC7A2630.toInt(), 10)
+                        val count = hands.size
+                        if (count != lastHandStatusCount) {
+                            lastHandStatusCount = count
+                            handTrackingStatus.text = if (count > 0) "РУКА ОБНАРУЖЕНА • $count" else "РУКА НЕ НАЙДЕНА"
+                            handTrackingStatus.background = if (count > 0) handFoundBackground else handMissingBackground
+                        }
                     }
                 },
                 onError = { message ->
                     runOnUiThread {
                         if (handTrackingEnabled) {
                             handTrackingStatus.text = "ОШИБКА: ${message.take(48)}"
-                            handTrackingStatus.background = rounded(0xCC7A2630.toInt(), 10)
+                            lastHandStatusCount = -1
+                            handTrackingStatus.background = handMissingBackground
                         }
                     }
                 },
@@ -1233,16 +1242,20 @@ class MainActivity : AppCompatActivity() {
                         handOverlay.updateHands(hands)
                         noteOverlay.updateHands(hands)
                         updatePalmMenuGesture(hands)
-                        val found = hands.isNotEmpty()
-                        handTrackingStatus.text = if (found) "РУКА ОБНАРУЖЕНА • ${hands.size}" else "РУКА НЕ НАЙДЕНА"
-                        handTrackingStatus.background = rounded(if (found) 0xCC176B4B.toInt() else 0xCC7A2630.toInt(), 10)
+                        val count = hands.size
+                        if (count != lastHandStatusCount) {
+                            lastHandStatusCount = count
+                            handTrackingStatus.text = if (count > 0) "РУКА ОБНАРУЖЕНА • $count" else "РУКА НЕ НАЙДЕНА"
+                            handTrackingStatus.background = if (count > 0) handFoundBackground else handMissingBackground
+                        }
                     }
                 },
                 onError = { message ->
                     runOnUiThread {
                         if (handTrackingEnabled) {
                             handTrackingStatus.text = "ОШИБКА: ${message.take(48)}"
-                            handTrackingStatus.background = rounded(0xCC7A2630.toInt(), 10)
+                            lastHandStatusCount = -1
+                            handTrackingStatus.background = handMissingBackground
                         }
                     }
                 },
