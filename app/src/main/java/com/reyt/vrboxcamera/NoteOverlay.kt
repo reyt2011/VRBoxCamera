@@ -12,8 +12,9 @@ class NoteOverlay(context: Context) : View(context) {
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF4F7FF.toInt() }
     private val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9EACC2.toInt() }
-    private val keys = listOf("1 2 3 4 5 6 7 8 9 0", "Й Ц У К Е Н Г Ш Щ З Х", "Ф Ы В А П Р О Л Д Ж Э", "Я Ч С М И Т Ь Б Ю", "⌫   ПРОБЕЛ   ↵")
+    private val keys = listOf("1 2 3 4 5 6 7 8 9 0", "Й Ц У К Е Н Г Ш Щ З Х", "Ф Ы В А П Р О Л Д Ж Э", "Я Ч С М И Т Ь Б Ю", "⌫ ПРОБЕЛ ↵").map { it.split(" ") }
     private var noteText = prefs.getString("text", "") ?: ""
+    private var displayLines = noteText.split("\n").take(7).map { it.take(42) }
     private var keyboardVisible = true
     var visible = false
         set(v) { field = v; invalidate() }
@@ -47,7 +48,6 @@ class NoteOverlay(context: Context) : View(context) {
         if (!visible) return
         val valid = hands.filter { it.landmarks.size >= 21 }
         processHands(valid)
-        postInvalidateOnAnimation()
     }
 
     private fun noteWidth() = .72f * scale
@@ -86,6 +86,7 @@ class NoteOverlay(context: Context) : View(context) {
                 x += centerDeltaX - (noteWidth() - oldW) / 2f
                 y += centerDeltaY - (noteHeight() - oldH) / 2f
                 clampPosition()
+                invalidate()
             }
             dragPoint = null
             pinchLatched = false
@@ -108,6 +109,7 @@ class NoteOverlay(context: Context) : View(context) {
                 x += point.first - old.first
                 y += point.second - old.second
                 clampPosition()
+                invalidate()
             }
             dragPoint = point
             pinchLatched = false
@@ -160,6 +162,8 @@ class NoteOverlay(context: Context) : View(context) {
                 "↵" -> noteText += "\n"
                 else -> noteText += key
             }
+            displayLines = noteText.split("\n").take(7).map { it.take(42) }
+            invalidate()
             prefs.edit().putString("text", noteText).apply()
             lastKeyAt = now
             pinchLatched = true
@@ -173,7 +177,7 @@ class NoteOverlay(context: Context) : View(context) {
         val h = .27f * scale
         if (px !in left..(left + w) || py !in top..(top + h)) return null
         val row = ((py - top) / (h / keys.size)).toInt().coerceIn(0, keys.lastIndex)
-        val rowKeys = keys[row].split(" ").filter { it.isNotBlank() }
+        val rowKeys = keys[row]
         val col = ((px - left) / w * rowKeys.size).toInt().coerceIn(0, rowKeys.lastIndex)
         return rowKeys[col]
     }
@@ -217,14 +221,14 @@ class NoteOverlay(context: Context) : View(context) {
             canvas.drawText(kbLabel, (kbLeft + kbRight) / 2f - text.measureText(kbLabel) / 2f,
                 kbTop + (kbBottom - kbTop) * .68f, text)
             text.textSize = height * .027f * scale
-            noteText.split("\n").take(7).forEachIndexed { i, line ->
+            displayLines.forEachIndexed { i, line ->
                 canvas.drawText(line.take(42), l + 18f * scale, t + height * (.15f + i * .045f) * scale, text)
             }
 
             val keyTop = t + height * .40f * scale
             val keyW = eyeW * .64f * scale
             if (keyboardVisible) keys.forEachIndexed { ri, row ->
-                val rowKeys = row.split(" ").filter { it.isNotBlank() }
+                val rowKeys = row
                 val kw = keyW / rowKeys.size
                 rowKeys.forEachIndexed { ci, key ->
                     val kl = l + eyeW * .035f * scale + ci * kw
