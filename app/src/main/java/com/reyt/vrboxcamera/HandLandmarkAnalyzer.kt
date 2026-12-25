@@ -75,7 +75,7 @@ class HandLandmarkAnalyzer(
         rotationAdjustmentDegrees = ((degrees % 360) + 360) % 360
     }
 
-    override fun analyze(image: ImageProxy) {
+    @Synchronized override fun analyze(image: ImageProxy) {
         if (closed || !busy.compareAndSet(false, true)) {
             image.close()
             return
@@ -98,7 +98,7 @@ class HandLandmarkAnalyzer(
     }
 
     /** Called with an ImageReader frame from direct Camera2 preview. Takes ownership. */
-    fun analyzeCamera2(image: Image, rotationDegrees: Int) {
+    @Synchronized fun analyzeCamera2(image: Image, rotationDegrees: Int) {
         if (closed || !busy.compareAndSet(false, true)) {
             image.close()
             return
@@ -274,7 +274,7 @@ class HandLandmarkAnalyzer(
         return rotated
     }
 
-    override fun close() {
+    @Synchronized override fun close() {
         closed = true
         try { landmarker?.close() } catch (_: Exception) {}
         landmarker = null
