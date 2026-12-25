@@ -32,6 +32,15 @@ class HandLandmarkAnalyzer(
     @Volatile private var lastTimestampMs = 0L
     @Volatile private var closed = false
     @Volatile private var landmarker: HandLandmarker? = null
+    private var pixelBuffer = IntArray(0)
+    private var frameBitmap: Bitmap? = null
+    private var sourceX = IntArray(0)
+    private var sourceY = IntArray(0)
+    private var mapWidth = 0
+    private var mapHeight = 0
+    private var mapOutWidth = 0
+    private var mapOutHeight = 0
+    private val fingerPairs = listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)
     private val smoothedByHand = mutableMapOf<String, List<Pair<Float, Float>>>()
     @Volatile private var rotationAdjustmentDegrees = 0
 
@@ -148,12 +157,13 @@ class HandLandmarkAnalyzer(
 
                 // Mirror tracking horizontally so the hand model and palm menu follow
                 // the same left-right direction as the mirrored headset view.
-                val points = rawLandmarks.take(21).map { Pair(it.x(), it.y()) }
-                val depths = rawLandmarks.take(21).map { it.z() }
+                val points = List(21) { i -> val p = rawLandmarks[i]; Pair(p.x(), p.y()) }
+                val depths = List(21) { rawLandmarks[it].z() }
                 // Use per-joint visibility/presence when the model supplies them. Some
                 // HandLandmarker model exports omit these optional fields; in that case
                 // geometry checks below remain, but occlusion cannot be certified.
-                val jointQuality = rawLandmarks.take(21).map { landmark ->
+                val jointQuality = List(21) { i ->
+                    val landmark = rawLandmarks[i]
                     minOf(landmark.visibility().orElse(1f), landmark.presence().orElse(1f))
                 }
                 val inFrame = points.all { it.first.isFinite() && it.second.isFinite() &&
@@ -182,7 +192,7 @@ class HandLandmarkAnalyzer(
                     val dy = point.second - smooth[0].second
                     return sqrt(dx * dx + dy * dy)
                 }
-                val extended = listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)
+                val extended = fingerPairs
                     .count { (tip, pip) ->
                         wristDistance(smooth[tip]) > wristDistance(smooth[pip]) * 1.10f
                     }
@@ -207,7 +217,7 @@ class HandLandmarkAnalyzer(
             smoothedByHand.putAll(current)
             onHands(tracked)
         } finally {
-            bitmap.recycle()
+            if (bitmap !== frameBitmap) bitmap.recycle()
         }
     }
 
@@ -230,11 +240,17 @@ class HandLandmarkAnalyzer(
         val yBase = yBuffer.position()
         val uBase = uBuffer.position()
         val vBase = vBuffer.position()
-        val out = IntArray(outW * outH)
+        if (mapWidth != width || mapHeight != height || mapOutWidth != outW || mapOutHeight != outH) {
+            mapWidth = width; mapHeight = height; mapOutWidth = outW; mapOutHeight = outH
+            sourceX = IntArray(outW) { it * width / outW }
+            sourceY = IntArray(outH) { it * height / outH }
+        }
+        if (pixelBuffer.size != outW * outH) pixelBuffer = IntArray(outW * outH)
+        val out = pixelBuffer
         for (row in 0 until outH) {
-            val sy = (row * height / outH).coerceAtMost(height - 1)
+            val sy = sourceY[row]
             for (col in 0 until outW) {
-                val sx = (col * width / outW).coerceAtMost(width - 1)
+                val sx = sourceX[col]
                 val yy = (yBuffer.get(yBase + sy * yRowStride + sx * yPixelStride).toInt() and 0xff) - 16
                 val u = (uBuffer.get(uBase + (sy shr 1) * uRowStride + (sx shr 1) * uPixelStride).toInt() and 0xff) - 128
                 val v = (vBuffer.get(vBase + (sy shr 1) * vRowStride + (sx shr 1) * vPixelStride).toInt() and 0xff) - 128
@@ -245,11 +261,16 @@ class HandLandmarkAnalyzer(
                 out[row * outW + col] = (0xff shl 24) or ((r shr 10) shl 16) or ((g shr 10) shl 8) or (b shr 10)
             }
         }
-        val bitmap = Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
+        var bitmap = frameBitmap
+        if (bitmap == null || bitmap.width != outW || bitmap.height != outH) {
+            bitmap?.recycle()
+            bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            frameBitmap = bitmap
+        }
+        bitmap.setPixels(out, 0, outW, 0, 0, outW, outH)
         if (rotationDegrees % 360 == 0) return bitmap
         val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
         val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-        bitmap.recycle()
         return rotated
     }
 
@@ -257,6 +278,9 @@ class HandLandmarkAnalyzer(
         closed = true
         try { landmarker?.close() } catch (_: Exception) {}
         landmarker = null
+        frameBitmap?.recycle()
+        frameBitmap = null
+        pixelBuffer = IntArray(0)
         smoothedByHand.clear()
     }
 }
