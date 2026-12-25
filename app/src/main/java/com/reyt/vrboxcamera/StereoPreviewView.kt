@@ -17,8 +17,8 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * One CameraX preview surface rendered twice by OpenGL ES.
- * Each half of the display receives the same camera frame, clipped to a VR lens circle.
+ * One CameraX preview surface rendered into two equal eye viewports.
+ * The same camera frame is duplicated for left and right eyes (stereo SBS layout).
  */
 class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceView.Renderer {
     @Volatile private var pendingRequest: SurfaceRequest? = null
@@ -34,6 +34,8 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
     private var rotationHandle = 0
     private var fitHandle = 0
     @Volatile private var rotationDegrees = 0
+    @Volatile private var rotationAdjustmentDegrees = 0
+    @Volatile private var sourceRotationOffsetDegrees = 0
     private var viewWidth = 1
     private var viewHeight = 1
     private var bufferWidth = 1
@@ -64,14 +66,25 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         queueEvent { attachPendingSurface() }
     }
 
+    fun setRotationAdjustmentDegrees(degrees: Int) {
+        rotationAdjustmentDegrees = ((degrees % 360) + 360) % 360
+        requestRender()
+    }
+
+    /** Per-lens correction; used only for the camera explicitly marked as ultra-wide. */
+    fun setSourceRotationOffsetDegrees(degrees: Int) {
+        sourceRotationOffsetDegrees = ((degrees % 360) + 360) % 360
+        requestRender()
+    }
+
     // Supplies the same OpenGL texture surface directly to Camera2 for hidden vendor IDs.
-    fun camera2Surface(callback: (Surface) -> Unit) {
+    fun camera2Surface(baseRotationDegrees: Int, callback: (Surface) -> Unit) {
         queueEvent {
             val st = cameraTexture ?: return@queueEvent
             try {
                 bufferWidth = 1280
                 bufferHeight = 720
-                rotationDegrees = 90
+                rotationDegrees = ((baseRotationDegrees % 360) + 360) % 360
                 st.setDefaultBufferSize(bufferWidth, bufferHeight)
                 cameraSurface?.release()
                 val surface = Surface(st)
@@ -136,25 +149,30 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
         GLES20.glUniformMatrix4fv(matrixHandle, 1, false, textureMatrix, 0)
 
-        val targetAspect = (viewWidth / 2f) / viewHeight
+        val eyeWidth = (viewWidth / 2).coerceAtLeast(1)
+        val targetAspect = eyeWidth.toFloat() / viewHeight.toFloat()
         // The camera frame is rotated 90 degrees for the phone's portrait sensor orientation.
-        val rotated = rotationDegrees % 180 != 0
-        val sourceAspect = if (rotated) bufferHeight.toFloat() / bufferWidth.toFloat() else bufferWidth.toFloat() / bufferHeight.toFloat()
-        // FIT (not FILL): preserve the camera frame's aspect ratio.
-        // Empty areas are rendered black instead of squeezing/cropping 16:9 into each eye.
+        // Keep the displayed camera image in a fixed 16:9 presentation frame.
+        // Do not derive the fit from the rotated sensor buffer: that caused pillarboxing
+        // and made the image appear incorrectly narrow on the user's headset.
+        val sourceAspect = 16f / 9f
+        // CONTAIN: preserve the complete native camera frame and its aspect ratio.
+        // Each eye gets the full 16:9 frame with its proportions preserved; unused viewport space is letterboxed,
+        // never stretched or cropped.
         val fitX: Float
         val fitY: Float
         if (targetAspect > sourceAspect) {
-            fitX = 1f
-            fitY = sourceAspect / targetAspect
-        } else {
-            fitX = targetAspect / sourceAspect
+            fitX = sourceAspect / targetAspect
             fitY = 1f
+        } else {
+            fitX = 1f
+            fitY = targetAspect / sourceAspect
         }
+        GLES20.glUniform2f(cropHandle, 1f, 1f)
         GLES20.glUniform2f(fitHandle, fitX, fitY)
         GLES20.glUniform1f(aspectHandle, targetAspect)
         // The current device preview is upside down in landscape; apply a consistent 180-degree correction to every lens.
-        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 180).toDouble()).toFloat())
+        GLES20.glUniform1f(rotationHandle, Math.toRadians((rotationDegrees + 90 + rotationAdjustmentDegrees + sourceRotationOffsetDegrees).toDouble()).toFloat())
 
         vertices.position(0)
         GLES20.glEnableVertexAttribArray(positionHandle)
@@ -163,10 +181,12 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
         GLES20.glEnableVertexAttribArray(texCoordHandle)
         GLES20.glVertexAttribPointer(texCoordHandle, 2, GLES20.GL_FLOAT, false, 20, vertices)
 
-        // Left and right eye: the exact same camera texture is drawn into both viewports.
-        GLES20.glViewport(0, 0, viewWidth / 2, viewHeight)
+        // Cardboard-style side-by-side VR: render the same undistorted camera
+        // frame independently into the left and right eye viewports. Each eye
+        // gets its own correctly fitted image; never stretch one image across both.
+        GLES20.glViewport(0, 0, eyeWidth, viewHeight)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glViewport(viewWidth / 2, 0, viewWidth - viewWidth / 2, viewHeight)
+        GLES20.glViewport(eyeWidth, 0, viewWidth - eyeWidth, viewHeight)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(positionHandle)
         GLES20.glDisableVertexAttribArray(texCoordHandle)
@@ -240,8 +260,7 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
-                // Shrink the video quad inside each eye to preserve source proportions.
-                // The eye mask remains fixed, so the unused area is naturally black.
+                // Fit the complete source frame inside each eye viewport without distortion.
                 gl_Position = vec4(aPosition.xy * uFit, aPosition.zw);
                 vPosition = aPosition.xy;
                 vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
@@ -258,26 +277,13 @@ class StereoPreviewView(context: Context) : GLSurfaceView(context), GLSurfaceVie
             varying vec2 vTexCoord;
             varying vec2 vPosition;
             void main() {
-                // Correct clip-space X for each half-screen aspect so both lens masks stay circular.
-                vec2 lensPosition = vPosition;
-                if (uAspect >= 1.0) {
-                    lensPosition.x *= uAspect;
-                } else {
-                    lensPosition.y /= max(uAspect, 0.001);
-                }
-                float radius = length(lensPosition);
-                if (radius > 0.96) {
-                    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-                } else {
-                    vec2 centered = vTexCoord - 0.5;
-                    float c = cos(uRotation);
-                    float s = sin(uRotation);
-                    vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
-                    // Correct the unintended horizontal mirror while preserving rotation.
-                    rotated.x = -rotated.x;
-                    vec2 uv = rotated + 0.5;
-                    gl_FragColor = texture2D(sTexture, uv);
-                }
+                vec2 centered = vTexCoord - 0.5;
+                float c = cos(uRotation);
+                float s = sin(uRotation);
+                vec2 rotated = vec2(c * centered.x - s * centered.y, s * centered.x + c * centered.y);
+                rotated.x = -rotated.x;
+                vec2 uv = (rotated * uCrop) + 0.5;
+                gl_FragColor = texture2D(sTexture, uv);
             }
         """
     }

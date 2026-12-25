@@ -16,21 +16,24 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.Build
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Environment
-import android.content.Intent
-import android.media.projection.MediaProjectionManager
-import android.widget.EditText
-import java.util.UUID
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.ScrollView
@@ -43,6 +46,9 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Camera
 import androidx.camera.core.Preview
+import androidx.camera.core.ImageAnalysis
+import android.util.Size
+import java.util.concurrent.Executors
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.MediaStoreOutputOptions
@@ -63,19 +69,70 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var recordButton: Button
     private lateinit var stopButton: Button
+    private lateinit var recordingMenu: LinearLayout
+    private lateinit var torchButton: Button
+    private var torchOn = false
+    private val menuPinchArmedHands = mutableSetOf<Int>()
+    private val menuPinchFrames = mutableMapOf<Int, Int>()
+    private var openPalmStableFrames = 0
+    private var browserPinchStableFrames = 0
+    private var browserFistStableFrames = 0
+    private var browserTwoFistStableFrames = 0
+    private var cubeDragPoint: Pair<Float, Float>? = null
+    private var cubeResizeStartCenter: Pair<Float, Float>? = null
+    private var cubeResizeStartAngle = 0f
+    private var palmHoldStartedMs = 0L
+    private var palmReleaseStartedMs = 0L
+    private var palmGestureLatched = false
+    private var directRequest: CaptureRequest.Builder? = null
     private lateinit var cameraButton: Button
+    private lateinit var cameraRotationButton: Button
+    private lateinit var trackerRotationButton: Button
     private lateinit var zoomButton: Button
+    private lateinit var zoomSeekBar: SeekBar
     private lateinit var qualityButton: Button
     private lateinit var countdownLabel: TextView
     private lateinit var countdownSeek: SeekBar
     private lateinit var controlsPanel: LinearLayout
     private lateinit var controlsScroll: ScrollView
-    private lateinit var streamButton: Button
-    private lateinit var centerMarker: View
+    private lateinit var rotationControls: LinearLayout
     private lateinit var recordDot: View
-    private lateinit var streamDot: View
+    private lateinit var handTrackingButton: Button
+    private lateinit var trackerModeButton: Button
+    private lateinit var handVisualButton: Button
+    private var trackerDelegateMode = TrackerDelegateMode.AUTO
+    private var handVisualMode = HandVisualMode.COLORED
+    private lateinit var handOverlay: HandTrackingOverlay
+    private lateinit var noteOverlay: NoteOverlay
+    private lateinit var handTrackingStatus: TextView
+    private var lastHandStatusCount = -1
+    private val handFoundBackground by lazy { rounded(0xCC176B4B.toInt(), 10) }
+    private val handMissingBackground by lazy { rounded(0xCC7A2630.toInt(), 10) }
+    private lateinit var browserLayer: FrameLayout
+    private lateinit var browserAddress: TextView
+    private val browserAddressViews = mutableListOf<TextView>()
+    private val browserPages = mutableListOf<WebView>()
+    private val browserKeyboards = mutableListOf<LinearLayout>()
+    private lateinit var browserStereoWindow: LinearLayout
+    private lateinit var spatialCubeOverlay: SpatialCubeOverlay
+    private var cubeResizeStartDistance = 0f
+    private var cubeResizeStartScale = 1f
+    private var browserVisible = false
+    private var browserPinchLatched = false
+    private var browserKeyboardRussian = true
+    private var browserDragPoint: Pair<Float, Float>? = null
+    private var browserResizeStartDistance = 0f
+    private var browserResizeStartScale = 1f
+    private var browserResizeStartCenter: Pair<Float, Float>? = null
+    private var browserDragStartTranslation = Pair(0f, 0f)
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var handAnalysis: ImageAnalysis? = null
+    private var handAnalyzer: HandLandmarkAnalyzer? = null
+    private val handExecutor = Executors.newSingleThreadExecutor()
+    private val camera2AnalysisThread = HandlerThread("Camera2HandAnalysis").apply { start() }
+    private val camera2AnalysisHandler = Handler(camera2AnalysisThread.looper)
+    private var handTrackingEnabled = false
     private var boundCamera: Camera? = null
     private var wideMode = false
     private data class WideCameraTarget(val logicalCameraId: String, val physicalCameraId: String?, val focalLength: Float)
@@ -84,12 +141,17 @@ class MainActivity : AppCompatActivity() {
     private var recording: Recording? = null
     private var countdownTimer: CountDownTimer? = null
     private var frontCamera = false
+    private var cameraRotationAdjustmentDegrees = 0
+    private var trackerRotationAdjustmentDegrees = 0
     private var selectedCameraId: String? = null
     private var selectedPhysicalCameraId: String? = null
     private var discoveredHiddenCameraIds: List<String> = emptyList()
     private var camera2PreviewDevice: CameraDevice? = null
     private var camera2PreviewSession: CameraCaptureSession? = null
     private var camera2PreviewSurface: android.view.Surface? = null
+    private var camera2HandReader: ImageReader? = null
+    private var camera2SensorOrientation: Int = 0
+
     private var camera2MediaRecorder: MediaRecorder? = null
     private var camera2OutputUri: Uri? = null
     private var camera2OutputDescriptor: ParcelFileDescriptor? = null
@@ -99,19 +161,8 @@ class MainActivity : AppCompatActivity() {
     private var countdownSeconds = 3
     private var lastTapAt = 0L
     private var recordingActive = false
-    private var streamingActive = false
-    private var requestingProjectionPermission = false
-    private var streamServerUrl = ""
-    private var streamRoomCode = ""
-    private var screenStreamer: WebRtcScreenStreamer? = null
     private val qualities = listOf(Quality.FHD, Quality.HD, Quality.SD)
     private val qualityNames = listOf("1080p", "720p", "480p")
-
-    private val projectionLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        requestingProjectionPermission = false
-        if (result.resultCode == RESULT_OK && result.data != null) beginScreenStream(result.data!!)
-        else status.text = "Трансляция отменена"
-    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -122,7 +173,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        StreamDiagnostics.install(applicationContext)
+        trackerDelegateMode = try {
+            TrackerDelegateMode.valueOf(getSharedPreferences("vrbox_settings", MODE_PRIVATE)
+                .getString("tracker_delegate", "AUTO") ?: "AUTO")
+        } catch (_: Exception) { TrackerDelegateMode.AUTO }
+        handVisualMode = try {
+            HandVisualMode.valueOf(getSharedPreferences("vrbox_settings", MODE_PRIVATE)
+                .getString("hand_visual_mode", "COLORED") ?: "COLORED")
+        } catch (_: Exception) { HandVisualMode.COLORED }
+        // Keep the manually selected lens (especially the marked ultra-wide) across launches.
+        val cameraPrefs = getSharedPreferences("vrbox_camera_settings", MODE_PRIVATE)
+        selectedCameraId = cameraPrefs.getString("selected_camera_id", null)
+        selectedPhysicalCameraId = cameraPrefs.getString("selected_physical_camera_id", null)
         buildUi()
         if (hasPermissions()) startCamera() else permissionLauncher.launch(
             arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
@@ -144,51 +206,135 @@ class MainActivity : AppCompatActivity() {
         }
         stereoPreview = StereoPreviewView(this)
         previewArea.addView(stereoPreview, FrameLayout.LayoutParams(-1, -1))
-        centerMarker = View(this).apply {
-            background = GradientDrawable().apply {
-                setColor(0xFF000000.toInt())
-                setStroke(dp(2), 0xFFFFFFFF.toInt())
-                cornerRadius = dp(2).toFloat()
-            }
-            isClickable = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        browserLayer = FrameLayout(this).apply {
+            visibility = View.GONE
+            isClickable = true
+            clipChildren = false
         }
-        previewArea.addView(centerMarker, FrameLayout.LayoutParams(dp(4), dp(54), Gravity.CENTER))
+        browserStereoWindow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = rounded(0xEE080B12.toInt(), 12)
+            elevation = dp(8).toFloat()
+        }
+        repeat(2) { eye ->
+            val eyeRoot = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                background = rounded(0xEE080B12.toInt(), 10)
+            }
+            val toolbar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                background = rounded(0xDD172235.toInt(), 8)
+            }
+            val addressView = TextView(this).apply {
+                text = "https://www.google.com"
+                hint = "Адрес / поиск"
+                textSize = 10f
+                setTextColor(0xFFFFFFFF.toInt())
+                setPadding(dp(6), 0, dp(4), 0)
+                gravity = Gravity.CENTER_VERTICAL
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                background = rounded(0x663B4D66, 6)
+                setOnClickListener { browserKeyboards.forEach { it.visibility = View.VISIBLE } }
+            }
+            browserAddressViews.add(addressView)
+            if (eye == 0) browserAddress = addressView
+            toolbar.addView(addressView, LinearLayout.LayoutParams(0, dp(30), 1f))
+            val go = Button(this).apply {
+                text = "GO"; textSize = 9f
+                setOnClickListener { loadBrowserAddress() }
+            }
+            styleButton(go, 0xFF245A85.toInt(), 0xFFFFFFFF.toInt(), 6)
+            toolbar.addView(go, LinearLayout.LayoutParams(dp(38), dp(30)).apply { leftMargin = dp(2) })
+            val close = Button(this).apply {
+                text = "✕"; textSize = 12f
+                setOnClickListener { toggleBrowser(false) }
+            }
+            styleButton(close, 0xFF71333D.toInt(), 0xFFFFFFFF.toInt(), 6)
+            toolbar.addView(close, LinearLayout.LayoutParams(dp(30), dp(30)).apply { leftMargin = dp(2) })
+            eyeRoot.addView(toolbar, LinearLayout.LayoutParams(-1, dp(34)))
+
+            val page = WebView(this).apply {
+                settings.javaScriptEnabled = true
+                settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                settings.domStorageEnabled = true
+                settings.offscreenPreRaster = false
+                settings.loadsImagesAutomatically = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                settings.useWideViewPort = true
+                settings.loadWithOverviewMode = true
+                webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) {
+                        if (eye == 0) browserAddressViews.forEach { it.text = url }
+                    }
+                }
+                webChromeClient = WebChromeClient()
+                setBackgroundColor(0xFF101722.toInt())
+            }
+            browserPages.add(page)
+            eyeRoot.addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
+            val keyboard = buildBrowserKeyboard()
+            keyboard.visibility = View.GONE
+            browserKeyboards.add(keyboard)
+            eyeRoot.addView(keyboard, LinearLayout.LayoutParams(-1, dp(70)))
+            browserStereoWindow.addView(eyeRoot, LinearLayout.LayoutParams(0, -1, 1f).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            })
+        }
+        browserLayer.addView(browserStereoWindow, FrameLayout.LayoutParams((resources.displayMetrics.widthPixels * .84f).toInt(), (resources.displayMetrics.heightPixels * .92f).toInt(), Gravity.CENTER))
+        previewArea.addView(browserLayer, FrameLayout.LayoutParams(-1, -1))
+        handOverlay = HandTrackingOverlay(this).apply {
+            isClickable = false
+            visualMode = handVisualMode
+        }
+        previewArea.addView(handOverlay, FrameLayout.LayoutParams(-1, -1))
+        noteOverlay = NoteOverlay(this).apply { isClickable = false }
+        previewArea.addView(noteOverlay, FrameLayout.LayoutParams(-1, -1))
+        spatialCubeOverlay = SpatialCubeOverlay(this).apply { isClickable = false }
+        previewArea.addView(spatialCubeOverlay, FrameLayout.LayoutParams(-1, -1))
+        handTrackingStatus = TextView(this).apply {
+            text = "РУКА НЕ НАЙДЕНА"
+            textSize = 11f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(0xCC7A2630.toInt(), 10)
+            visibility = View.GONE
+        }
+        previewArea.addView(handTrackingStatus, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = dp(12); leftMargin = dp(12) })
         val indicatorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; isClickable = false }
         recordDot = View(this).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFF303B.toInt()) }
             visibility = View.GONE
         }
-        streamDot = View(this).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF299BFF.toInt()) }
-            visibility = View.GONE
-        }
         indicatorRow.addView(recordDot, LinearLayout.LayoutParams(dp(11), dp(11)))
-        indicatorRow.addView(streamDot, LinearLayout.LayoutParams(dp(11), dp(11)).apply { leftMargin = dp(5) })
         previewArea.addView(indicatorRow, FrameLayout.LayoutParams(dp(34), dp(18), Gravity.TOP or Gravity.END).apply { topMargin = dp(14); rightMargin = dp(14) })
         stopButton = Button(this).apply {
             text = "■  СТОП"
             textSize = 14f
-            visibility = View.GONE
             setOnClickListener { stopRecording() }
         }
         styleButton(stopButton, 0xFF3A202A.toInt(), 0xFFFFAAB2.toInt(), 16)
-        previewArea.addView(stopButton, FrameLayout.LayoutParams(dp(132), dp(54), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        torchButton = Button(this).apply {
+            text = "ФОНАРИК • ВЫКЛ"
+            textSize = 14f
+            setOnClickListener { toggleTorch() }
+        }
+        styleButton(torchButton, 0xFF35445B.toInt(), 0xFFEAF1FC.toInt(), 16)
+        recordingMenu = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        recordingMenu.addView(stopButton, LinearLayout.LayoutParams(dp(132), dp(54)).apply { rightMargin = dp(6) })
+        recordingMenu.addView(torchButton, LinearLayout.LayoutParams(dp(150), dp(54)))
+        previewArea.addView(recordingMenu, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(18)
         })
-        var lastPreviewTap = 0L
-        previewArea.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_UP && (recordingActive || streamingActive)) {
-                val now = System.currentTimeMillis()
-                if (now - lastPreviewTap in 1..450) {
-                    stopButton.visibility = View.VISIBLE
-                    lastPreviewTap = 0L
-                } else {
-                    lastPreviewTap = now
-                }
-            }
-            true
-        }
         root.addView(previewArea, FrameLayout.LayoutParams(-1, -1))
 
         controlsPanel = LinearLayout(this).apply {
@@ -215,6 +361,30 @@ class MainActivity : AppCompatActivity() {
         }
         controlsPanel.addView(subtitle, LinearLayout.LayoutParams(-1, dp(18)))
 
+        handTrackingButton = Button(this).apply {
+            text = "✋  ПРОВЕРКА РУК"
+            textSize = 11f
+            setOnClickListener { toggleHandTracking() }
+        }
+        styleButton(handTrackingButton, 0xFF214A43.toInt(), 0xFFB8FFE6.toInt(), 12)
+        controlsPanel.addView(handTrackingButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
+
+        trackerModeButton = Button(this).apply {
+            textSize = 11f
+            setOnClickListener { cycleTrackerDelegateMode() }
+        }
+        styleButton(trackerModeButton, 0xFF253B55.toInt(), 0xFFB8DCFF.toInt(), 12)
+        controlsPanel.addView(trackerModeButton, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) })
+        updateTrackerModeButton()
+
+        handVisualButton = Button(this).apply {
+            textSize = 10f
+            setOnClickListener { cycleHandVisualMode() }
+        }
+        styleButton(handVisualButton, 0xFF34304F.toInt(), 0xFFE0D7FF.toInt(), 12)
+        controlsPanel.addView(handVisualButton, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(5) })
+        updateHandVisualModeButton()
+
         cameraButton = Button(this).apply {
             text = "↻  СМЕНИТЬ КАМЕРУ"
             textSize = 11f
@@ -223,8 +393,68 @@ class MainActivity : AppCompatActivity() {
         styleButton(cameraButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
         controlsPanel.addView(cameraButton, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(8) })
 
+        // Rotation controls are overlaid on the live preview so they remain visible
+        // without scrolling the side settings panel.
+        rotationControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = rounded(0xDD111927.toInt(), 14)
+        }
+        cameraRotationButton = Button(this).apply {
+            text = "КАМЕРА ↻ 0°"
+            textSize = 11f
+            setOnClickListener {
+                cameraRotationAdjustmentDegrees = (cameraRotationAdjustmentDegrees + 90) % 360
+                text = "КАМЕРА ↻ ${cameraRotationAdjustmentDegrees}°"
+                stereoPreview.setRotationAdjustmentDegrees(cameraRotationAdjustmentDegrees)
+            }
+        }
+        styleButton(cameraRotationButton, 0xFF35445B.toInt(), 0xFFEAF1FC.toInt(), 10)
+        rotationControls.addView(cameraRotationButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(4) })
+
+        trackerRotationButton = Button(this).apply {
+            text = "ТРЕКЕР ↻ 0°"
+            textSize = 11f
+            setOnClickListener {
+                trackerRotationAdjustmentDegrees = (trackerRotationAdjustmentDegrees + 90) % 360
+                text = "ТРЕКЕР ↻ ${trackerRotationAdjustmentDegrees}°"
+                handAnalyzer?.setRotationAdjustmentDegrees(trackerRotationAdjustmentDegrees)
+            }
+        }
+        styleButton(trackerRotationButton, 0xFF214A43.toInt(), 0xFFB8FFE6.toInt(), 10)
+        rotationControls.addView(trackerRotationButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { leftMargin = dp(4) })
+        previewArea.addView(rotationControls, FrameLayout.LayoutParams(-1, dp(54), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = dp(46)
+            leftMargin = dp(10)
+            rightMargin = dp(10)
+        })
+
         zoomButton = Button(this).apply { text = "1.0x"; visibility = View.GONE }
         controlsPanel.addView(zoomButton, LinearLayout.LayoutParams(-1, dp(1)))
+        val zoomCaption = TextView(this).apply {
+            text = "ПРИБЛИЖЕНИЕ КАМЕРЫ • 1.0x"
+            textSize = 10f
+            setTextColor(0xFF9EB4D0.toInt())
+            gravity = Gravity.CENTER
+        }
+        controlsPanel.addView(zoomCaption, LinearLayout.LayoutParams(-1, dp(24)))
+        zoomSeekBar = SeekBar(this).apply {
+            max = 100
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val maxZoom = boundCamera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 4f
+                    val ratio = 1f + (maxZoom - 1f) * progress / 100f
+                    zoomCaption.text = "ПРИБЛИЖЕНИЕ КАМЕРЫ • " + "%.1fx".format(Locale.US, ratio)
+                    if (fromUser) boundCamera?.cameraControl?.setZoomRatio(ratio)
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        controlsPanel.addView(zoomSeekBar, LinearLayout.LayoutParams(-1, dp(38)))
+
 
         val qualityCaption = TextView(this).apply {
             text = "КАЧЕСТВО ВИДЕО"
@@ -291,29 +521,13 @@ class MainActivity : AppCompatActivity() {
         }
         styleButton(recordButton, 0xFFE54858.toInt(), 0xFFFFFFFF.toInt(), 14)
         controlsPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(52)))
-        streamButton = Button(this).apply {
-            text = "↗  ТРАНСЛЯЦИЯ НА ПК"
-            textSize = 12f
-            setOnClickListener { showStreamingDialog() }
+        val hidePanelButton = Button(this).apply {
+            text = "СВЕРНУТЬ ПАНЕЛЬ"
+            textSize = 11f
+            setOnClickListener { setMenuVisible(false) }
         }
-        styleButton(streamButton, 0xFF174B79.toInt(), 0xFFEAF5FF.toInt(), 14)
-        controlsPanel.addView(streamButton, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(7) })
-        val logButton = Button(this).apply {
-            text = "Последняя ошибка стрима"
-            setOnClickListener {
-                val report = StreamDiagnostics.report(this@MainActivity)
-                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Журнал трансляции")
-                    .setMessage(report)
-                    .setPositiveButton("Копировать") { _, _ ->
-                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Stream log", report))
-                        Toast.makeText(this@MainActivity, "Скопировано", Toast.LENGTH_SHORT).show()
-                    }.setNegativeButton("Закрыть", null).show()
-            }
-        }
-        styleButton(logButton, 0xFF26374B.toInt(), 0xFFFFFFFF.toInt(), 12)
-        controlsPanel.addView(logButton, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(7) })
+        styleButton(hidePanelButton, 0xFF252F41.toInt(), 0xFFEAF1FC.toInt(), 12)
+        controlsPanel.addView(hidePanelButton, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
         // Keep the preview fixed; only the controls column scrolls on short screens.
         controlsScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -324,6 +538,368 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(controlsScroll, FrameLayout.LayoutParams(panelWidth, -1, Gravity.END))
         setContentView(root)
+    }
+
+
+    /** The rotation buttons belong to the settings menu and must never cover the live view alone. */
+    private fun toggleTorch() {
+        val enabled = !torchOn
+        if (usingDirectCamera2) {
+            val device = camera2PreviewDevice
+            val session = camera2PreviewSession
+            val request = directRequest
+            if (device == null || session == null || request == null) return
+            try {
+                val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+                if (manager.getCameraCharacteristics(device.id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) != true) {
+                    Toast.makeText(this, "У этой камеры нет фонарика", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                request.set(CaptureRequest.FLASH_MODE, if (enabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                session.setRepeatingRequest(request.build(), null, Handler(Looper.getMainLooper()))
+                updateTorchLabel(enabled)
+            } catch (e: Exception) {
+                Toast.makeText(this, "Фонарик недоступен", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            val camera = boundCamera ?: return
+            if (!camera.cameraInfo.hasFlashUnit()) {
+                Toast.makeText(this, "У этой камеры нет фонарика", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val future = camera.cameraControl.enableTorch(enabled)
+            future.addListener({
+                try { future.get(); updateTorchLabel(enabled) }
+                catch (_: Exception) { Toast.makeText(this, "Фонарик недоступен", Toast.LENGTH_SHORT).show() }
+            }, ContextCompat.getMainExecutor(this))
+        }
+    }
+
+    // Any detected hand can open the menu and operate it independently.
+    // Hold one open palm briefly; use that same hand to point and pinch.
+    private var palmContactCandidate = -1
+    private var palmContactFrames = 0
+    private var palmContactLatched = false
+    private var palmPressedButton = -1
+
+    private fun updatePalmMenuGesture(hands: List<TrackedHand>) {
+        val valid = hands.filter {
+            it.isFullyReliable && it.handednessScore >= .60f &&
+                it.handedness == "LEFT" || it.isFullyReliable && it.handednessScore >= .60f && it.handedness == "RIGHT"
+        }
+        val leftHand = valid.firstOrNull { it.handedness == "LEFT" }
+        val rightHand = valid.firstOrNull { it.handedness == "RIGHT" }
+        val fists = valid.filter { it.gesture == "Closed_Fist" && it.gestureScore >= .60f }
+        val now = android.os.SystemClock.elapsedRealtime()
+
+        // Only a confidently tracked LEFT open palm can summon the palm-mounted menu.
+        val leftOpen = leftHand?.let { hand ->
+            hand.hasReliable(0, 5, 9, 13, 17, 8, 12, 16, 20) &&
+                listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18).count { (tip, pip) ->
+                    hand.distance(tip, 0) > hand.distance(pip, 0) * 1.10f
+                } >= 4
+        } == true
+
+        if (leftOpen) {
+            palmReleaseStartedMs = 0L
+            openPalmStableFrames++
+            if (openPalmStableFrames >= 2 && !palmGestureLatched) {
+                if (palmHoldStartedMs == 0L) palmHoldStartedMs = now
+                if (now - palmHoldStartedMs >= 650L) {
+                    handOverlay.menuVisible = true
+                    palmGestureLatched = true
+                    palmHoldStartedMs = 0L
+                    openPalmStableFrames = 0
+                }
+            }
+        } else {
+            openPalmStableFrames = 0
+            palmHoldStartedMs = 0L
+            if (palmReleaseStartedMs == 0L) palmReleaseStartedMs = now
+            if (now - palmReleaseStartedMs >= 350L) palmGestureLatched = false
+        }
+
+        // If the anchor palm disappears, hide the menu and cancel contact immediately.
+        if (handOverlay.menuVisible) {
+            if (leftHand == null || !leftHand.hasReliable(0, 5, 9, 17)) {
+                handOverlay.menuVisible = false
+                handOverlay.updatePalmMenu(null, -1)
+                palmContactCandidate = -1
+                palmContactFrames = 0
+                palmContactLatched = false
+                palmPressedButton = -1
+                return
+            }
+
+            // Right index fingertip must enter a button region on the left-palm projection.
+            // A stable two-frame contact is required; airborne pinch gestures are not used here.
+            val candidate = if (rightHand != null && rightHand.hasReliable(5, 6, 7, 8)) {
+                PalmMenuGeometry.buttonAt(leftHand, rightHand.landmarks[8])
+            } else -1
+
+            if (candidate < 0) {
+                palmContactCandidate = -1
+                palmContactFrames = 0
+                palmContactLatched = false
+                palmPressedButton = -1
+            } else {
+                if (candidate != palmContactCandidate) {
+                    palmContactCandidate = candidate
+                    palmContactFrames = 1
+                    palmContactLatched = false
+                } else {
+                    palmContactFrames++
+                }
+                if (palmContactFrames >= 2 && !palmContactLatched) {
+                    palmContactLatched = true
+                    palmPressedButton = candidate
+                    when (candidate) {
+                        0 -> {
+                            if (recordingActive) stopRecording()
+                            handOverlay.menuVisible = false
+                        }
+                        1 -> toggleTorch()
+                        2 -> { noteOverlay.visible = true; handOverlay.menuVisible = false }
+                        3 -> { toggleBrowser(true); handOverlay.menuVisible = false }
+                        4 -> { spatialCubeOverlay.visibleCube = !spatialCubeOverlay.visibleCube; handOverlay.menuVisible = false }
+                        5 -> handOverlay.menuVisible = false
+                    }
+                }
+            }
+            if (handOverlay.menuVisible) {
+                handOverlay.updatePalmMenu(leftHand, palmPressedButton)
+                handOverlay.cursor = null
+                handOverlay.pinching = false
+            } else {
+                handOverlay.updatePalmMenu(null, -1)
+                palmContactCandidate = -1
+                palmContactFrames = 0
+                palmContactLatched = false
+                palmPressedButton = -1
+            }
+            return
+        } else {
+            handOverlay.updatePalmMenu(null, -1)
+        }
+
+        fun pinchRatio(hand: TrackedHand): Float =
+            hand.distance(4, 8) / hand.distance(0, 9).coerceAtLeast(.03f)
+
+        // Browser remains one stereo window; scale transforms the whole panel without relaying out its pages.
+        if (browserVisible) {
+            if (fists.size >= 2) {
+                browserTwoFistStableFrames++; browserFistStableFrames = 0; browserDragPoint = null
+                if (browserTwoFistStableFrames >= 2) {
+                    val p1 = handOverlay.toEyePoint(fists[0].landmarks[8]); val p2 = handOverlay.toEyePoint(fists[1].landmarks[8])
+                    val dx = p2.first - p1.first; val dy = p2.second - p1.second
+                    val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(.04f)
+                    val center = Pair((p1.first + p2.first) / 2f, (p1.second + p2.second) / 2f)
+                    if (browserResizeStartDistance <= 0f) {
+                        browserResizeStartDistance = dist; browserResizeStartScale = browserStereoWindow.scaleX
+                        browserResizeStartCenter = center; browserDragStartTranslation = Pair(browserStereoWindow.translationX, browserStereoWindow.translationY)
+                    } else {
+                        val scale = (browserResizeStartScale * dist / browserResizeStartDistance).coerceIn(.42f, 1.65f)
+                        browserStereoWindow.scaleX = scale; browserStereoWindow.scaleY = scale
+                        val start = browserResizeStartCenter ?: center
+                        browserStereoWindow.translationX = browserDragStartTranslation.first + (center.first - start.first) * browserLayer.width
+                        browserStereoWindow.translationY = browserDragStartTranslation.second + (center.second - start.second) * browserLayer.height
+                    }
+                }
+                handOverlay.cursor = handOverlay.toEyePoint(fists[0].landmarks[8]); handOverlay.pinching = false
+                browserPinchLatched = false; browserPinchStableFrames = 0; return
+            } else { browserTwoFistStableFrames = 0; browserResizeStartDistance = 0f; browserResizeStartCenter = null }
+            if (fists.size == 1) {
+                browserFistStableFrames++
+                if (browserFistStableFrames >= 2) {
+                    val point = handOverlay.toEyePoint(fists[0].landmarks[8]); val old = browserDragPoint
+                    if (old != null) {
+                        browserStereoWindow.translationX += (point.first - old.first) * browserLayer.width
+                        browserStereoWindow.translationY += (point.second - old.second) * browserLayer.height
+                    }
+                    browserDragPoint = point
+                }
+                handOverlay.cursor = handOverlay.toEyePoint(fists[0].landmarks[8]); handOverlay.pinching = false
+                browserPinchLatched = false; browserPinchStableFrames = 0; return
+            } else { browserFistStableFrames = 0; browserDragPoint = null }
+            val pinching = valid.firstOrNull { pinchRatio(it) < .22f }
+            if (pinching == null) { browserPinchLatched = false; browserPinchStableFrames = 0 }
+            else {
+                browserPinchStableFrames++
+                if (browserPinchStableFrames >= 3 && !browserPinchLatched) {
+                    browserPinchLatched = true
+                    val point = handOverlay.toEyePoint(pinching.landmarks[8])
+                    val scale = browserStereoWindow.scaleX.coerceAtLeast(.01f)
+                    val originX = browserStereoWindow.left + browserStereoWindow.translationX + browserStereoWindow.pivotX * (1f - browserStereoWindow.scaleX)
+                    val originY = browserStereoWindow.top + browserStereoWindow.translationY + browserStereoWindow.pivotY * (1f - browserStereoWindow.scaleY)
+                    val localX = (point.first * browserLayer.width - originX) / scale
+                    val localY = (point.second * browserLayer.height - originY) / browserStereoWindow.scaleY.coerceAtLeast(.01f)
+                    val half = browserStereoWindow.width / 2f
+                    if (localX in 0f..browserStereoWindow.width.toFloat() && localY in 0f..browserStereoWindow.height.toFloat()) {
+                        val t = android.os.SystemClock.uptimeMillis()
+                        if (localY <= dp(40) || localY >= browserStereoWindow.height - dp(76)) {
+                            val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, localX, localY, 0)
+                            val up = MotionEvent.obtain(t, t + 70, MotionEvent.ACTION_UP, localX, localY, 0)
+                            browserStereoWindow.dispatchTouchEvent(down); browserStereoWindow.dispatchTouchEvent(up); down.recycle(); up.recycle()
+                        } else {
+                            val eyeX = (localX % half).coerceIn(0f, half)
+                            val yInPage = (localY - dp(40)).coerceAtLeast(0f)
+                            browserPages.forEach { page ->
+                                val px = (eyeX / half * page.width).coerceIn(1f, (page.width - 1).coerceAtLeast(1).toFloat())
+                                val py = (yInPage / (browserStereoWindow.height - dp(110)).coerceAtLeast(1) * page.height).coerceIn(1f, (page.height - 1).coerceAtLeast(1).toFloat())
+                                val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, px, py, 0)
+                                val up = MotionEvent.obtain(t, t + 70, MotionEvent.ACTION_UP, px, py, 0)
+                                page.dispatchTouchEvent(down); page.dispatchTouchEvent(up); down.recycle(); up.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+            handOverlay.cursor = pinching?.let { handOverlay.toEyePoint(it.landmarks[8]) }; handOverlay.pinching = pinching != null
+            return
+        }
+        browserPinchLatched = false; browserDragPoint = null; browserPinchStableFrames = 0; browserFistStableFrames = 0; browserTwoFistStableFrames = 0
+
+        // First spatial object: move with one classified fist; scale/rotate with two.
+        if (spatialCubeOverlay.visibleCube && fists.size >= 2) {
+            val p1 = handOverlay.toEyePoint(fists[0].landmarks[8]); val p2 = handOverlay.toEyePoint(fists[1].landmarks[8])
+            val dx = p2.first - p1.first; val dy = p2.second - p1.second
+            val dist = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(.04f)
+            val center = Pair((p1.first + p2.first) / 2f, (p1.second + p2.second) / 2f)
+            val angle = kotlin.math.atan2(dy, dx)
+            if (cubeResizeStartDistance <= 0f) { cubeResizeStartDistance = dist; cubeResizeStartScale = spatialCubeOverlay.cubeScale; cubeResizeStartCenter = center; cubeResizeStartAngle = angle }
+            else {
+                spatialCubeOverlay.cubeScale = (cubeResizeStartScale * dist / cubeResizeStartDistance).coerceIn(.45f, 2.2f)
+                val start = cubeResizeStartCenter ?: center
+                spatialCubeOverlay.centerXNorm = (spatialCubeOverlay.centerXNorm + center.first - start.first).coerceIn(.08f, .92f)
+                spatialCubeOverlay.centerYNorm = (spatialCubeOverlay.centerYNorm + center.second - start.second).coerceIn(.12f, .88f)
+                spatialCubeOverlay.angle = angle - cubeResizeStartAngle
+            }
+            cubeDragPoint = null; handOverlay.cursor = center; handOverlay.pinching = false; return
+        } else { cubeResizeStartDistance = 0f; cubeResizeStartCenter = null }
+        if (spatialCubeOverlay.visibleCube && fists.size == 1) {
+            val point = handOverlay.toEyePoint(fists[0].landmarks[8]); val old = cubeDragPoint
+            if (old != null) { spatialCubeOverlay.centerXNorm = (spatialCubeOverlay.centerXNorm + point.first - old.first).coerceIn(.08f, .92f); spatialCubeOverlay.centerYNorm = (spatialCubeOverlay.centerYNorm + point.second - old.second).coerceIn(.12f, .88f) }
+            cubeDragPoint = point; handOverlay.cursor = point; handOverlay.pinching = false; return
+        } else cubeDragPoint = null
+
+        handOverlay.cursor = null
+        handOverlay.pinching = false
+    }
+
+    private fun buildBrowserKeyboard(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(1), dp(2), dp(1))
+            background = rounded(0xEE1A2638.toInt(), 7)
+        }
+        val rows = if (browserKeyboardRussian) listOf(
+            listOf("1","2","3","4","5","6","7","8","9","0"),
+            listOf("Й","Ц","У","К","Е","Н","Г","Ш","Щ","З","Х"),
+            listOf("Ф","Ы","В","А","П","Р","О","Л","Д","Ж","Э"),
+            listOf("Я","Ч","С","М","И","Т","Ь","Б","Ю","⌫"),
+            listOf("EN","ПРОБЕЛ",".","ГОТОВО")
+        ) else listOf(
+            listOf("1","2","3","4","5","6","7","8","9","0"),
+            listOf("Q","W","E","R","T","Y","U","I","O","P"),
+            listOf("A","S","D","F","G","H","J","K","L"),
+            listOf("Z","X","C","V","B","N","M","⌫"),
+            listOf("РУС","ПРОБЕЛ",".","ГОТОВО")
+        )
+        rows.forEach { keys ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            keys.forEach { key ->
+                val button = Button(this).apply {
+                    text = key; textSize = if (key.length > 3) 7f else 9f; isAllCaps = false
+                    setPadding(0, 0, 0, 0)
+                    setOnClickListener {
+                        when (key) {
+                            "⌫" -> {
+                                val current = browserAddress.text.toString()
+                                browserAddressViews.forEach { it.text = current.dropLast(1) }
+                            }
+                            "ПРОБЕЛ" -> insertBrowserText(" ")
+                            "ГОТОВО" -> { browserKeyboards.forEach { it.visibility = View.GONE }; loadBrowserAddress() }
+                            "EN" -> { browserKeyboardRussian = false; rebuildBrowserKeyboard() }
+                            "РУС" -> { browserKeyboardRussian = true; rebuildBrowserKeyboard() }
+                            else -> insertBrowserText(key)
+                        }
+                    }
+                }
+                styleButton(button, 0xFF34465E.toInt(), 0xFFF0F5FF.toInt(), 4)
+                row.addView(button, LinearLayout.LayoutParams(0, dp(12), 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+            }
+            panel.addView(row, LinearLayout.LayoutParams(-1, dp(13)))
+        }
+        return panel
+    }
+
+    private fun insertBrowserText(value: String) {
+        val next = browserAddress.text.toString() + value
+        browserAddressViews.forEach { it.text = next }
+    }
+
+    private fun rebuildBrowserKeyboard() {
+        for (i in browserKeyboards.indices.reversed()) {
+            val old = browserKeyboards[i]
+            val parent = old.parent as? android.view.ViewGroup ?: continue
+            val index = parent.indexOfChild(old)
+            parent.removeView(old)
+            val fresh = buildBrowserKeyboard()
+            browserKeyboards[i] = fresh
+            parent.addView(fresh, index, LinearLayout.LayoutParams(-1, dp(70)))
+            fresh.visibility = View.VISIBLE
+        }
+    }
+
+    private fun loadBrowserAddress() {
+        var address = browserAddress.text.toString().trim()
+        if (address.isBlank()) return
+        if (!address.contains("://")) {
+            address = if (address.contains(".") && !address.contains(" ")) "https://" + address
+                else "https://www.google.com/search?q=" + android.net.Uri.encode(address)
+        }
+        browserAddressViews.forEach { it.text = address }
+        browserPages.forEach { it.loadUrl(address) }
+        browserKeyboards.forEach { it.visibility = View.GONE }
+    }
+
+    private fun toggleBrowser(show: Boolean) {
+        if (browserVisible == show) return
+        browserVisible = show
+        browserLayer.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            browserStereoWindow.scaleX = 1f
+            browserStereoWindow.scaleY = 1f
+            browserStereoWindow.translationX = 0f
+            browserStereoWindow.translationY = 0f
+            browserPages.forEach { it.onResume() }
+            noteOverlay.visible = false
+            handOverlay.menuVisible = false
+            browserKeyboards.forEach { it.visibility = View.GONE }
+            if (browserPages.all { it.url == null }) {
+                browserAddressViews.forEach { it.text = "https://www.google.com" }
+                browserPages.forEach { it.loadUrl("https://www.google.com") }
+            }
+        } else {
+            browserPinchLatched = false
+            browserDragPoint = null
+            browserResizeStartDistance = 0f
+            browserKeyboards.forEach { it.visibility = View.GONE }
+            browserPages.forEach { it.onPause() }
+        }
+    }
+
+    private fun updateTorchLabel(enabled: Boolean) {
+        torchOn = enabled
+        handOverlay.torchEnabled = enabled
+        torchButton.text = if (enabled) "ФОНАРИК • ВКЛ" else "ФОНАРИК • ВЫКЛ"
+    }
+
+    private fun setMenuVisible(visible: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.GONE
+        controlsScroll.visibility = visibility
+        rotationControls.visibility = visibility
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -358,6 +934,8 @@ class MainActivity : AppCompatActivity() {
                 cameraProvider = provider
                 provider.unbindAll()
                 val chosenId = selectedCameraId
+                val markedUltraWide = isMarkedUltraWideCamera(chosenId, selectedPhysicalCameraId)
+                stereoPreview.setSourceRotationOffsetDegrees(if (markedUltraWide) 180 else 0)
                 val availableIds = provider.availableCameraInfos.mapNotNull {
                     try { Camera2CameraInfo.from(it).cameraId } catch (_: Exception) { null }
                 }.toSet()
@@ -393,12 +971,25 @@ class MainActivity : AppCompatActivity() {
                     Camera2Interop.Extender(videoBuilder).setPhysicalCameraId(selectedPhysicalCameraId!!)
                 }
                 val capture = videoBuilder.build()
-                // One CameraX stream feeds an OpenGL renderer that draws it for both VR eyes.
+                // One CameraX preview feed is drawn by OpenGL for both VR eyes.
                 val single = previewBuilder.build().also {
                     it.setSurfaceProvider(stereoPreview.surfaceProvider)
                 }
-                boundCamera = provider.bindToLifecycle(this, selector, single, capture)
+                val analysisBuilder = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(640, 360))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                // Keep hand analysis on the same physical lens as the preview/video.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && selectedPhysicalCameraId != null) {
+                    Camera2Interop.Extender(analysisBuilder).setPhysicalCameraId(selectedPhysicalCameraId!!)
+                }
+                val analysis = analysisBuilder.build()
+                handAnalysis?.clearAnalyzer()
+                handAnalyzer?.close()
+                handAnalysis = analysis
+                if (handTrackingEnabled) attachHandAnalyzer(analysis)
+                boundCamera = provider.bindToLifecycle(this, selector, single, capture, analysis)
                 videoCapture = capture
+                syncZoomSlider()
                 if (wideMode && !frontCamera) {
                     val zoomState = boundCamera?.cameraInfo?.zoomState?.value
                     if (zoomState != null && zoomState.minZoomRatio <= 0.6f) {
@@ -423,13 +1014,175 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+
+
+
+    private fun updateHandVisualModeButton() {
+        if (!::handVisualButton.isInitialized) return
+        handVisualButton.text = when (handVisualMode) {
+            HandVisualMode.COLORED -> "РУКИ • ЦВЕТНАЯ 2.5D"
+            HandVisualMode.SKELETON -> "РУКИ • ТОЧКИ + ЛИНИИ"
+            HandVisualMode.HIDDEN -> "РУКИ • СКРЫТЫ"
+        }
+    }
+
+    private fun cycleHandVisualMode() {
+        handVisualMode = when (handVisualMode) {
+            HandVisualMode.COLORED -> HandVisualMode.SKELETON
+            HandVisualMode.SKELETON -> HandVisualMode.HIDDEN
+            HandVisualMode.HIDDEN -> HandVisualMode.COLORED
+        }
+        getSharedPreferences("vrbox_settings", MODE_PRIVATE).edit()
+            .putString("hand_visual_mode", handVisualMode.name).apply()
+        if (::handOverlay.isInitialized) handOverlay.visualMode = handVisualMode
+        updateHandVisualModeButton()
+    }
+
+    private fun updateTrackerModeButton() {
+        if (!::trackerModeButton.isInitialized) return
+        val label = when (trackerDelegateMode) {
+            TrackerDelegateMode.AUTO -> "ТРЕКЕР • АВТО"
+            TrackerDelegateMode.GPU -> "ТРЕКЕР • GPU"
+            TrackerDelegateMode.CPU -> "ТРЕКЕР • CPU"
+        }
+        trackerModeButton.text = "$label  ↻"
+    }
+
+    private fun cycleTrackerDelegateMode() {
+        trackerDelegateMode = when (trackerDelegateMode) {
+            TrackerDelegateMode.AUTO -> TrackerDelegateMode.GPU
+            TrackerDelegateMode.GPU -> TrackerDelegateMode.CPU
+            TrackerDelegateMode.CPU -> TrackerDelegateMode.AUTO
+        }
+        getSharedPreferences("vrbox_settings", MODE_PRIVATE).edit()
+            .putString("tracker_delegate", trackerDelegateMode.name).apply()
+        updateTrackerModeButton()
+        if (handTrackingEnabled) {
+            if (usingDirectCamera2) {
+                camera2HandReader?.setOnImageAvailableListener(null, null)
+                try { camera2HandReader?.close() } catch (_: Exception) {}
+                camera2HandReader = null
+                attachCamera2HandAnalyzer(camera2PreviewDevice ?: return, selectedCameraId ?: return)
+            } else {
+                handAnalysis?.let { attachHandAnalyzer(it) }
+            }
+        }
+        val modeName = when (trackerDelegateMode) {
+            TrackerDelegateMode.AUTO -> "АВТО (GPU с переходом на CPU)"
+            TrackerDelegateMode.GPU -> "GPU"
+            TrackerDelegateMode.CPU -> "CPU"
+        }
+        Toast.makeText(this, "Режим трекера: $modeName", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun toggleHandTracking() {
+        handTrackingEnabled = !handTrackingEnabled
+        if (handTrackingEnabled) {
+            if (usingDirectCamera2) {
+                val device = camera2PreviewDevice
+                val id = selectedCameraId
+                if (device == null || id == null) {
+                    handTrackingEnabled = false
+                    Toast.makeText(this, "Camera2 ещё запускается", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                attachCamera2HandAnalyzer(device, id)
+            } else {
+                val analysis = handAnalysis
+                if (analysis == null) {
+                    handTrackingEnabled = false
+                    Toast.makeText(this, "Поток анализа камеры ещё не готов", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                attachHandAnalyzer(analysis)
+            }
+            handTrackingButton.text = "✕  ВЫКЛЮЧИТЬ ПРОВЕРКУ"
+            handTrackingStatus.visibility = View.VISIBLE
+            handTrackingStatus.text = "ИЩУ РУКУ…"
+            handTrackingStatus.background = rounded(0xCC8A641D.toInt(), 10)
+            status.text = "ПРОВЕРКА РУК ВКЛЮЧЕНА • CAMERA2"
+        } else {
+            handAnalysis?.clearAnalyzer()
+            handAnalyzer?.close()
+            handAnalyzer = null
+            camera2HandReader?.setOnImageAvailableListener(null, null)
+            try { camera2HandReader?.close() } catch (_: Exception) {}
+            camera2HandReader = null
+            handOverlay.updateHands(emptyList())
+            handOverlay.menuVisible = false
+            handOverlay.updatePalmMenu(null, -1)
+            noteOverlay.updateHands(emptyList())
+            handTrackingStatus.visibility = View.GONE
+            handTrackingButton.text = "✋  ПРОВЕРКА РУК"
+            if (usingDirectCamera2 && camera2PreviewDevice != null && camera2PreviewSurface != null) {
+                configureCamera2PreviewSession(camera2PreviewDevice!!, camera2PreviewSurface!!, selectedCameraId ?: "camera")
+            }
+            status.text = "ПРОВЕРКА РУК ВЫКЛЮЧЕНА"
+        }
+    }
+
+    private fun attachHandAnalyzer(analysis: ImageAnalysis) {
+        try {
+            handAnalyzer?.close()
+            val analyzer = HandLandmarkAnalyzer(
+                this,
+                onHands = { hands ->
+                    runOnUiThread {
+                        if (!handTrackingEnabled) return@runOnUiThread
+                        handOverlay.updateHands(hands)
+                        noteOverlay.updateHands(hands)
+                        updatePalmMenuGesture(hands)
+                        val count = hands.size
+                        if (count != lastHandStatusCount) {
+                            lastHandStatusCount = count
+                            handTrackingStatus.text = if (count > 0) "РУКА ОБНАРУЖЕНА • $count" else "РУКА НЕ НАЙДЕНА"
+                            handTrackingStatus.background = if (count > 0) handFoundBackground else handMissingBackground
+                        }
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        if (handTrackingEnabled) {
+                            handTrackingStatus.text = "ОШИБКА: ${message.take(48)}"
+                            lastHandStatusCount = -1
+                            handTrackingStatus.background = handMissingBackground
+                        }
+                    }
+                },
+                delegateMode = trackerDelegateMode
+            )
+            handAnalyzer = analyzer
+            val lensOffset = if (isMarkedUltraWideCamera(selectedCameraId, selectedPhysicalCameraId)) 180 else 0
+            analyzer.setRotationAdjustmentDegrees((trackerRotationAdjustmentDegrees + lensOffset) % 360)
+            analysis.setAnalyzer(handExecutor, analyzer)
+        } catch (e: Exception) {
+            handTrackingEnabled = false
+            handTrackingButton.text = "✋  ПРОВЕРКА РУК"
+            handTrackingStatus.text = "ОШИБКА ЗАПУСКА МОДЕЛИ"
+            status.text = "Ошибка распознавания: ${e.localizedMessage ?: "неизвестно"}"
+        }
+    }
+
+    private fun syncZoomSlider() {
+        val state = boundCamera?.cameraInfo?.zoomState?.value ?: return
+        val ratio = state.zoomRatio.coerceIn(1f, state.maxZoomRatio)
+        if (::zoomSeekBar.isInitialized) {
+            zoomSeekBar.progress = if (state.maxZoomRatio <= 1f) 0 else
+                (((ratio - 1f) / (state.maxZoomRatio - 1f)) * 100f).toInt().coerceIn(0, 100)
+        }
+    }
+
     private fun toggleWideMode() { showCameraPicker() }
 
     private fun closeDirectCamera2Preview() {
         val wasDirect = usingDirectCamera2
+        try { camera2HandReader?.setOnImageAvailableListener(null, null) } catch (_: Exception) {}
+        try { camera2HandReader?.close() } catch (_: Exception) {}
+        camera2HandReader = null
         try { camera2PreviewSession?.close() } catch (_: Exception) {}
         try { camera2PreviewDevice?.close() } catch (_: Exception) {}
         camera2PreviewSession = null
+        directRequest = null
         camera2PreviewDevice = null
         camera2PreviewSurface = null
         usingDirectCamera2 = false
@@ -442,14 +1195,21 @@ class MainActivity : AppCompatActivity() {
         boundCamera = null
         videoCapture = null
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        val lensOffset = if (isMarkedUltraWideCamera(id, null)) 180 else 0
+        stereoPreview.setSourceRotationOffsetDegrees(lensOffset)
         status.text = "ЗАПУСК СКРЫТОЙ КАМЕРЫ $id…"
         try {
             val manager = getSystemService(CAMERA_SERVICE) as CameraManager
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(device: CameraDevice) {
                     camera2PreviewDevice = device
+                    try {
+                        camera2SensorOrientation = manager.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+                    } catch (_: Exception) { camera2SensorOrientation = 0 }
                     usingDirectCamera2 = true
-                    stereoPreview.camera2Surface { surface ->
+                    val displayRotation = if (id == "0") 180 else 90
+                    stereoPreview.camera2Surface(displayRotation - 90) { surface ->
                         if (camera2PreviewDevice !== device) return@camera2Surface
                         camera2PreviewSurface = surface
                         configureCamera2PreviewSession(device, surface, id)
@@ -471,17 +1231,100 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun attachCamera2HandAnalyzer(device: CameraDevice, id: String) {
+        try {
+            handAnalyzer?.close()
+            val analyzer = HandLandmarkAnalyzer(
+                this,
+                onHands = { hands ->
+                    runOnUiThread {
+                        if (!handTrackingEnabled) return@runOnUiThread
+                        handOverlay.updateHands(hands)
+                        noteOverlay.updateHands(hands)
+                        updatePalmMenuGesture(hands)
+                        val count = hands.size
+                        if (count != lastHandStatusCount) {
+                            lastHandStatusCount = count
+                            handTrackingStatus.text = if (count > 0) "РУКА ОБНАРУЖЕНА • $count" else "РУКА НЕ НАЙДЕНА"
+                            handTrackingStatus.background = if (count > 0) handFoundBackground else handMissingBackground
+                        }
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        if (handTrackingEnabled) {
+                            handTrackingStatus.text = "ОШИБКА: ${message.take(48)}"
+                            lastHandStatusCount = -1
+                            handTrackingStatus.background = handMissingBackground
+                        }
+                    }
+                },
+                delegateMode = trackerDelegateMode
+            )
+            handAnalyzer = analyzer
+            analyzer.setRotationAdjustmentDegrees(trackerRotationAdjustmentDegrees)
+            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val map = manager.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?: throw IllegalStateException("Camera2 не сообщила форматы кадров")
+            val sizes = map.getOutputSizes(ImageFormat.YUV_420_888)
+                ?: throw IllegalStateException("Широкая камера не отдаёт YUV-кадры")
+            // Prefer a 16:9 analysis frame so normalized landmarks map onto the preview letterbox.
+            val size = sizes.minByOrNull {
+                kotlin.math.abs(it.width.toFloat() / it.height.toFloat() - (16f / 9f)) * 1000f +
+                    kotlin.math.abs(it.width - 640) + kotlin.math.abs(it.height - 360)
+            }
+                ?: throw IllegalStateException("Нет подходящего размера кадра")
+            val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
+            camera2HandReader = reader
+            val baseRotation = if (id == "0") 180 else 90
+            val lensOffset = if (isMarkedUltraWideCamera(id, null)) 180 else 0
+            val analysisRotation = (baseRotation + lensOffset) % 360
+            reader.setOnImageAvailableListener({ source ->
+                val frame = try { source.acquireLatestImage() } catch (_: Exception) { null }
+                if (frame != null) {
+                    val current = handAnalyzer
+                    if (handTrackingEnabled && current === analyzer) {
+                        // Match the exact transform used by the preview shader.
+                        current.analyzeCamera2(frame, analysisRotation)
+                    } else {
+                        frame.close()
+                    }
+                }
+            }, camera2AnalysisHandler)
+            val previewSurface = camera2PreviewSurface
+                ?: throw IllegalStateException("Поверхность предпросмотра ещё не готова")
+            try { camera2PreviewSession?.close() } catch (_: Exception) {}
+            configureCamera2PreviewSession(device, previewSurface, id)
+            status.text = "ТРЕКЕР ПОДКЛЮЧЁН К CAMERA2 • $id"
+        } catch (e: Exception) {
+            handAnalyzer?.close()
+            handAnalyzer = null
+            camera2HandReader?.close()
+            camera2HandReader = null
+            handTrackingEnabled = false
+            handTrackingButton.text = "✋  ПРОВЕРКА РУК"
+            handTrackingStatus.visibility = View.GONE
+            status.text = "Camera2-трекер: ${e.localizedMessage ?: "ошибка"}"
+            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun configureCamera2PreviewSession(device: CameraDevice, surface: android.view.Surface, id: String) {
         try {
-            device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+            val outputs = mutableListOf(surface)
+            camera2HandReader?.surface?.let { outputs.add(it) }
+            device.createCaptureSession(outputs, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     if (camera2PreviewDevice !== device) { session.close(); return }
                     camera2PreviewSession = session
                     try {
                         val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(surface)
+                            camera2HandReader?.surface?.let { addTarget(it) }
                             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                        }.build()
+                            set(CaptureRequest.FLASH_MODE, if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                        }.also { directRequest = it }.build()
                         session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
                         status.text = "КАМЕРА $id • ШИРИК PREVIEW ГОТОВ • МОЖНО ЗАПИСЫВАТЬ"
                         recordButton.isEnabled = true
@@ -543,7 +1386,9 @@ class MainActivity : AppCompatActivity() {
             camera2MediaRecorder = recorder
 
             val recordSurface = recorder.surface
-            device.createCaptureSession(listOf(previewSurface, recordSurface), object : CameraCaptureSession.StateCallback() {
+            val recordOutputs = mutableListOf(previewSurface, recordSurface)
+            camera2HandReader?.surface?.let { recordOutputs.add(it) }
+            device.createCaptureSession(recordOutputs, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     if (camera2PreviewDevice !== device) { session.close(); return }
                     camera2PreviewSession = session
@@ -551,16 +1396,18 @@ class MainActivity : AppCompatActivity() {
                         val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                             addTarget(previewSurface)
                             addTarget(recordSurface)
+                            camera2HandReader?.surface?.let { addTarget(it) }
                             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                        }.build()
+                            set(CaptureRequest.FLASH_MODE, if (torchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                        }.also { directRequest = it }.build()
                         session.setRepeatingRequest(request, null, Handler(Looper.getMainLooper()))
                         recorder.start()
                         camera2RecordingActive = true
                         recordingActive = true
                         recordDot.visibility = View.VISIBLE
-                        controlsScroll.visibility = View.GONE
-                        stopButton.visibility = View.GONE
+                        setMenuVisible(false)
+                        handOverlay.menuVisible = false
                         recordButton.isEnabled = true
                         recordButton.text = "● ИДЁТ ЗАПИСЬ"
                         status.text = "ЗАПИСЬ ШИРИКА • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
@@ -605,8 +1452,8 @@ class MainActivity : AppCompatActivity() {
         camera2RecordingActive = false
         recordingActive = false
         if (::recordDot.isInitialized) recordDot.visibility = View.GONE
-        stopButton.visibility = View.GONE
-        if (!streamingActive) controlsScroll.visibility = View.VISIBLE
+        handOverlay.menuVisible = false
+        setMenuVisible(true)
         recordButton.isEnabled = true
         recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
     }
@@ -708,12 +1555,20 @@ class MainActivity : AppCompatActivity() {
                         selectedCameraId = null
                         selectedPhysicalCameraId = null
                         frontCamera = false
+                        getSharedPreferences("vrbox_camera_settings", MODE_PRIVATE).edit()
+                            .remove("selected_camera_id")
+                            .remove("selected_physical_camera_id")
+                            .apply()
                         zoomButton.text = "ОБЪЕКТИВЫ"
                     } else {
                         val choice = options[which - 1]
                         selectedCameraId = choice.logicalId
                         selectedPhysicalCameraId = choice.physicalId
                         frontCamera = false
+                        getSharedPreferences("vrbox_camera_settings", MODE_PRIVATE).edit()
+                            .putString("selected_camera_id", choice.logicalId)
+                            .putString("selected_physical_camera_id", choice.physicalId)
+                            .apply()
                         zoomButton.text = if (choice.physicalId == null) "КАМЕРА ${choice.logicalId}"
                             else "ОБЪЕКТИВ ${choice.physicalId}"
                     }
@@ -726,6 +1581,21 @@ class MainActivity : AppCompatActivity() {
             status.text = "Найдено вариантов объективов: ${options.size}"
         } catch (e: Exception) {
             status.text = "Ошибка списка камер: ${e.localizedMessage}"
+        }
+    }
+
+    // The camera picker uses this same <1.8 mm rule for its "КАНДИДАТ: УЛЬТРАШИРИК" mark.
+    // Apply the 180-degree correction only to that marked lens, never to the main/front camera.
+    private fun isMarkedUltraWideCamera(logicalId: String?, physicalId: String?): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || logicalId == null) return false
+        return try {
+            val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+            val characteristics = manager.getCameraCharacteristics(physicalId ?: logicalId)
+            val focal = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.minOrNull() ?: return false
+            focal < 1.8f
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -1074,8 +1944,8 @@ class MainActivity : AppCompatActivity() {
                 is VideoRecordEvent.Start -> {
                     recordingActive = true
                     recordDot.visibility = View.VISIBLE
-                    controlsScroll.visibility = View.GONE
-                    stopButton.visibility = View.GONE
+                    setMenuVisible(false)
+                    handOverlay.menuVisible = false
                     recordButton.isEnabled = true
                     recordButton.text = "● ИДЁТ ЗАПИСЬ"
                     status.text = "ЗАПИСЬ ИДЁТ • ДВОЙНОЕ КАСАНИЕ — ПОКАЗАТЬ СТОП"
@@ -1084,8 +1954,8 @@ class MainActivity : AppCompatActivity() {
                     recording = null
                     recordingActive = false
                     recordDot.visibility = View.GONE
-                    stopButton.visibility = View.GONE
-                    if (!streamingActive) controlsScroll.visibility = View.VISIBLE
+                    handOverlay.menuVisible = false
+                    setMenuVisible(true)
                     recordButton.isEnabled = true
                     recordButton.text = "●  НАЧАТЬ ЗАПИСЬ"
                     if (!event.hasError() && legacyFile != null) {
@@ -1104,127 +1974,16 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    private fun showStreamingDialog() {
-        if (streamingActive) { stopScreenStream(); return }
-        val input = EditText(this).apply {
-            hint = "https://....trycloudflare.com"
-            setSingleLine(true)
-            textSize = 14f
-            setText(getSharedPreferences("stream", MODE_PRIVATE).getString("server_url", ""))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(4))
-            addView(TextView(this@MainActivity).apply {
-                text = "Вставь HTTPS-адрес, который покажет cloudflared на ПК. Сервер должен быть запущен."
-                textSize = 13f
-                setTextColor(0xFFB7C4D8.toInt())
-            })
-            addView(input, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
-        }
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Трансляция на ПК")
-            .setView(content)
-            .setPositiveButton("Продолжить") { _, _ ->
-                val url = input.text.toString().trim().trimEnd('/')
-                if (!(url.startsWith("https://") || url.startsWith("http://"))) {
-                    Toast.makeText(this, "Вставь полный адрес сервера, начиная с https://", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                streamServerUrl = url
-                getSharedPreferences("stream", MODE_PRIVATE).edit().putString("server_url", url).apply()
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                requestingProjectionPermission = true
-                projectionLauncher.launch(manager.createScreenCaptureIntent())
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun beginScreenStream(projectionData: Intent) {
-        StreamDiagnostics.reset(applicationContext)
-        StreamDiagnostics.log(applicationContext, "Projection permission granted")
-        streamRoomCode = UUID.randomUUID().toString().replace("-", "").take(12).uppercase(Locale.US)
-        try {
-            val ready = object : android.os.ResultReceiver(Handler(Looper.getMainLooper())) {
-                override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
-                    if (resultCode == 1 && !isFinishing && !isDestroyed) startStreamAfterService(projectionData)
-                }
-            }
-            streamButton.isEnabled = false
-            streamButton.text = "ПОДКЛЮЧАЮ…"
-            ContextCompat.startForegroundService(this, Intent(this, StreamForegroundService::class.java).putExtra("ready", ready))
-        } catch (e: Exception) {
-            StreamDiagnostics.error(applicationContext, e)
-            stopScreenStream("Ошибка запуска службы: " + e.message)
-        }
-    }
-
-    private fun startStreamAfterService(projectionData: Intent) {
-        try {
-            StreamDiagnostics.log(applicationContext, "Starting WebRTC")
-            screenStreamer = WebRtcScreenStreamer(
-                this, projectionData, streamServerUrl, streamRoomCode,
-                onStatus = { message -> StreamDiagnostics.log(applicationContext, message); runOnUiThread { status.text = message } },
-                onConnected = {
-                    runOnUiThread {
-                        streamingActive = true
-                        streamDot.visibility = View.VISIBLE
-                        controlsScroll.visibility = View.GONE
-                        stopButton.visibility = View.GONE
-                        streamButton.isEnabled = true
-                        streamButton.text = "■  ОСТАНОВИТЬ ТРАНСЛЯЦИЮ"
-                        Toast.makeText(this, "Трансляция подключена • код $streamRoomCode", Toast.LENGTH_LONG).show()
-                    }
-                },
-                onError = { message ->
-                    StreamDiagnostics.log(applicationContext, message)
-                    runOnUiThread {
-                        status.text = message
-                        stopScreenStream(message)
-                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                    }
-                }
-            )
-            streamButton.isEnabled = false
-            streamButton.text = "ПОДКЛЮЧАЮ…"
-            screenStreamer?.start()
-            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("VRBoxCamera room", streamRoomCode))
-            status.text = "КОД $streamRoomCode • открой на ПК http://localhost:8765"
-            Toast.makeText(this, "Код $streamRoomCode скопирован. На ПК открой http://localhost:8765", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            StreamDiagnostics.error(applicationContext, e)
-            status.text = "Ошибка запуска трансляции: " + (e.localizedMessage ?: "неизвестно")
-            stopScreenStream()
-        }
-    }
-
-    private fun stopScreenStream(statusMessage: String = "Трансляция остановлена") {
-        try { screenStreamer?.close() } catch (_: Exception) {}
-        screenStreamer = null
-        streamingActive = false
-        if (::streamDot.isInitialized) streamDot.visibility = View.GONE
-        try { stopService(Intent(this, StreamForegroundService::class.java)) } catch (_: Exception) {}
-        if (::streamButton.isInitialized) { streamButton.isEnabled = true; streamButton.text = "↗  ТРАНСЛЯЦИЯ НА ПК" }
-        if (::controlsScroll.isInitialized && !recordingActive) controlsScroll.visibility = View.VISIBLE
-        if (::stopButton.isInitialized && !recordingActive) stopButton.visibility = View.GONE
-        if (::status.isInitialized) status.text = statusMessage
-    }
-
     private fun stopRecording() {
         countdownTimer?.cancel()
         countdownTimer = null
-        val hadStream = streamingActive
-        if (hadStream) stopScreenStream()
         if (!recordingActive && !camera2RecordingActive && recording == null) return
         if (camera2RecordingActive) {
             stopCamera2Recording()
             return
         }
         recording?.stop()
-        stopButton.visibility = View.GONE
+        handOverlay.menuVisible = false
         status.text = "Завершаю сохранение видео…"
     }
 
@@ -1234,16 +1993,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        if (!requestingProjectionPermission) closeDirectCamera2Preview()
+        closeDirectCamera2Preview()
         if (::stereoPreview.isInitialized) stereoPreview.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        browserPages.forEach { it.stopLoading(); it.destroy() }
+        browserPages.clear()
         countdownTimer?.cancel()
-        stopScreenStream()
         recording?.stop()
         closeDirectCamera2Preview()
+        handAnalysis?.clearAnalyzer()
+        handAnalyzer?.close()
+        handExecutor.shutdown()
         cameraProvider?.unbindAll()
         super.onDestroy()
     }
