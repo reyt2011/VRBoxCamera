@@ -3,6 +3,8 @@ package com.reyt.vrboxcamera
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.RectF
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
@@ -51,6 +53,87 @@ class HandTrackingOverlay(context: Context) : View(context) {
         color = 0xCCDAF3FF.toInt()
     }
     private val menuPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glassRect = RectF()
+    private val glassMatrix = Matrix()
+    private var fpsWindowStart = 0L
+    private var fpsFrames = 0
+    private var overlayFps = 0
+    private val buttonColors = intArrayOf(
+        0xFFFF526A.toInt(), 0xFFFFC247.toInt(), 0xFF42D9A2.toInt(),
+        0xFF55A8FF.toInt(), 0xFFB084FF.toInt(), 0xFFFF78B6.toInt()
+    )
+    private val buttonIcons = arrayOf("■", "✦", "▤", "◎", "◇", "×")
+    private fun drawGlassButton(canvas: Canvas, p1: Pair<Float, Float>, p2: Pair<Float, Float>,
+                                p4: Pair<Float, Float>, button: Int, label: String) {
+        val w = 100f
+        val h = 70f
+        val src = floatArrayOf(0f, 0f, w, 0f, 0f, h)
+        val dst = floatArrayOf(p1.first, p1.second, p2.first, p2.second, p4.first, p4.second)
+        if (!glassMatrix.setPolyToPoly(src, 0, dst, 0, 3)) return
+        canvas.save()
+        canvas.concat(glassMatrix)
+        val color = buttonColors[button]
+        val pressed = pressedPalmButton == button
+        if (pressed) canvas.scale(.94f, .94f, w / 2f, h / 2f)
+        glassRect.set(1f, 1f, w - 1f, h - 1f)
+        glassPaint.style = Paint.Style.FILL
+        glassPaint.color = 0xB0182033.toInt()
+        canvas.drawRoundRect(glassRect, 16f, 16f, glassPaint)
+        glassPaint.shader = LinearGradient(0f, 0f, w, h,
+            (color and 0x00FFFFFF) or (if (pressed) 0xD0000000.toInt() else 0x85000000.toInt()),
+            (color and 0x00FFFFFF) or 0x25000000, Shader.TileMode.CLAMP)
+        glassPaint.color = 0xFFFFFFFF.toInt()
+        canvas.drawRoundRect(glassRect, 16f, 16f, glassPaint)
+        glassPaint.shader = null
+        glassPaint.style = Paint.Style.STROKE
+        glassPaint.strokeWidth = 2.5f
+        glassPaint.color = (color and 0x00FFFFFF) or 0xDD000000.toInt()
+        canvas.drawRoundRect(glassRect, 16f, 16f, glassPaint)
+        glassPaint.style = Paint.Style.FILL
+        glassPaint.shader = LinearGradient(0f, 2f, 0f, 30f, 0x65FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        glassRect.set(4f, 4f, w - 4f, 32f)
+        canvas.drawRoundRect(glassRect, 13f, 13f, glassPaint)
+        glassPaint.shader = null
+        glassPaint.textAlign = Paint.Align.CENTER
+        glassPaint.isFakeBoldText = true
+        glassPaint.color = 0xFFFFFFFF.toInt()
+        glassPaint.textSize = 25f
+        canvas.drawText(buttonIcons[button], w / 2f, 31f, glassPaint)
+        glassPaint.textSize = 13f
+        canvas.drawText(label, w / 2f, 53f, glassPaint)
+        canvas.restore()
+    }
+    private fun drawFps(canvas: Canvas, eyeWidth: Float) {
+        val now = System.nanoTime()
+        if (fpsWindowStart == 0L) fpsWindowStart = now
+        fpsFrames++
+        val elapsed = now - fpsWindowStart
+        if (elapsed >= 500_000_000L) {
+            overlayFps = (fpsFrames * 1_000_000_000.0 / elapsed).toInt()
+            fpsFrames = 0
+            fpsWindowStart = now
+        }
+        val size = minOf(13f * resources.displayMetrics.density, eyeWidth * .045f)
+        val pad = size * .65f
+        val text = "UI FPS: $overlayFps"
+        glassPaint.style = Paint.Style.FILL
+        glassPaint.shader = null
+        glassPaint.textSize = size
+        glassPaint.isFakeBoldText = true
+        glassPaint.textAlign = Paint.Align.LEFT
+        val bw = glassPaint.measureText(text) + pad * 2
+        for (eye in 0..1) {
+            val x = eye * eyeWidth + pad
+            val y = pad
+            glassPaint.color = 0xB0182033.toInt()
+            glassRect.set(x, y, x + bw, y + size + pad * 1.5f)
+            canvas.drawRoundRect(glassRect, pad, pad, glassPaint)
+            glassPaint.color = 0xFF72E9C0.toInt()
+            canvas.drawText(text, x + pad, y + pad * .75f - glassPaint.ascent(), glassPaint)
+        }
+        postInvalidateOnAnimation()
+    }
 
     var menuVisible = false
         set(value) { field = value; invalidate() }
@@ -247,6 +330,8 @@ class HandTrackingOverlay(context: Context) : View(context) {
         }
 
 
+        drawFps(canvas, eyeWidth)
+
         if (menuVisible) {
             val hand = palmMenuHand
             if (hand != null) {
@@ -270,31 +355,7 @@ class HandTrackingOverlay(context: Context) : View(context) {
                         val p2 = canvasPoint(u1, v0, eye) ?: continue
                         val p3 = canvasPoint(u1, v1, eye) ?: continue
                         val p4 = canvasPoint(u0, v1, eye) ?: continue
-                        val path = Path().apply {
-                            moveTo(p1.first, p1.second); lineTo(p2.first, p2.second)
-                            lineTo(p3.first, p3.second); lineTo(p4.first, p4.second); close()
-                        }
-                        menuPaint.style = Paint.Style.FILL
-                        menuPaint.color = if (pressedPalmButton == button) 0xFF167A62.toInt() else 0xE6223042.toInt()
-                        canvas.drawPath(path, menuPaint)
-                        menuPaint.style = Paint.Style.STROKE
-                        menuPaint.strokeWidth = maxOf(1.5f, height * .002f)
-                        menuPaint.color = 0xBBDDF5FF.toInt()
-                        canvas.drawPath(path, menuPaint)
-                        val cx = (p1.first + p2.first + p3.first + p4.first) / 4f
-                        val cy = (p1.second + p2.second + p3.second + p4.second) / 4f
-                        val angle = Math.toDegrees(kotlin.math.atan2(
-                            (p2.second - p1.second).toDouble(), (p2.first - p1.first).toDouble()
-                        )).toFloat()
-                        canvas.save()
-                        canvas.rotate(angle, cx, cy)
-                        menuPaint.style = Paint.Style.FILL
-                        menuPaint.color = 0xFFFFFFFF.toInt()
-                        menuPaint.textAlign = Paint.Align.CENTER
-                        menuPaint.textSize = minOf(eyeWidth * .019f, height * .022f)
-                        menuPaint.isFakeBoldText = true
-                        canvas.drawText(labels[button], cx, cy - (menuPaint.ascent() + menuPaint.descent()) / 2f, menuPaint)
-                        canvas.restore()
+                        drawGlassButton(canvas, p1, p2, p4, button, labels[button])
                     }
                 }
             }
